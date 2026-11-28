@@ -159,6 +159,12 @@ export type ProductVariation = {
   stock_quantity: number | null
   stock_status: string
   image_id: number
+  /** Thumbnail URL for the variation cover (empty when unset). */
+  image_url?: string
+  /** Read-only mirror of `gallery` ids, kept for API compatibility. */
+  gallery_ids?: number[]
+  /** Per-variation gallery, id + thumbnail URL, in display order. */
+  gallery?: { id: number; url: string }[]
   weight?: string
   length?: string
   width?: string
