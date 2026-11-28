@@ -197,6 +197,7 @@ type VariationDraft = {
   purchase: string
   lockPrice: boolean
   manageStock: boolean
+  stockStatus: string
   stock: string
   weight: string
   length: string
@@ -224,6 +225,8 @@ function buildVariationPatchBodyFull(draft: VariationDraft, stockQty: number | n
     date_on_sale_to: draft.saleTo,
     manage_stock: draft.manageStock,
     stock_quantity: draft.manageStock ? stockQty : null,
+    // Send the status the merchant sees so a stale «ناموجود» flag is cleared on the next autosave.
+    stock_status: draft.stockStatus,
     weight: draft.weight.trim(),
     length: draft.length.trim(),
     width: draft.width.trim(),
@@ -438,6 +441,20 @@ export function ProductVariationsPanel({
     onError: (e: Error) => toastApiError(t, e),
   })
 
+  const repairStock = useMutation({
+    mutationFn: () =>
+      apiFetch<{ fixed: number; checked: number }>(
+        `shop/products/${productId}/variations/repair-stock`,
+        { method: 'POST' },
+      ),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['product-variations', productId] })
+      void qc.invalidateQueries({ queryKey: ['product', productId] })
+      toast.success(t('products.editor.repairStockDone', { count: res.fixed ?? 0 }))
+    },
+    onError: (e: Error) => toastApiError(t, e),
+  })
+
   const bulk = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {}
@@ -595,6 +612,15 @@ export function ProductVariationsPanel({
             onClick={() => setDeleteAllOpen(true)}
           >
             {t('products.editor.deleteAllVariations')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={items.length === 0 || repairStock.isPending}
+            onClick={() => void repairStock.mutateAsync()}
+          >
+            {t('products.editor.repairStock')}
           </Button>
         </div>
 
@@ -853,6 +879,7 @@ function VariationCard({
   )
   const [lockPrice, setLockPrice] = useState(Boolean(variation.wfcp?.lock_price))
   const [manageStock, setManageStock] = useState(Boolean(variation.manage_stock))
+  const [stockStatus, setStockStatus] = useState(variation.stock_status || 'instock')
   const [stock, setStock] = useState(
     variation.stock_quantity != null ? String(variation.stock_quantity) : '',
   )
@@ -887,6 +914,7 @@ function VariationCard({
       purchase: variation.wfcp?.purchase_price != null ? String(variation.wfcp.purchase_price) : '',
       lockPrice: Boolean(variation.wfcp?.lock_price),
       manageStock: Boolean(variation.manage_stock),
+      stockStatus: variation.stock_status || 'instock',
       stock: variation.stock_quantity != null ? String(variation.stock_quantity) : '',
       weight: variation.weight ?? '',
       length: variation.length ?? '',
@@ -914,6 +942,7 @@ function VariationCard({
       purchase,
       lockPrice,
       manageStock,
+      stockStatus,
       stock,
       weight,
       length,
@@ -996,6 +1025,7 @@ function VariationCard({
       purchase: variation.wfcp?.purchase_price != null ? String(variation.wfcp.purchase_price) : '',
       lockPrice: Boolean(variation.wfcp?.lock_price),
       manageStock: Boolean(variation.manage_stock),
+      stockStatus: variation.stock_status || 'instock',
       stock: variation.stock_quantity != null ? String(variation.stock_quantity) : '',
       weight: variation.weight ?? '',
       length: variation.length ?? '',
@@ -1012,6 +1042,7 @@ function VariationCard({
     setPurchase(nextDraft.purchase)
     setLockPrice(nextDraft.lockPrice)
     setManageStock(nextDraft.manageStock)
+    setStockStatus(nextDraft.stockStatus)
     setStock(nextDraft.stock)
     setWeight(nextDraft.weight)
     setLength(nextDraft.length)
@@ -1311,6 +1342,27 @@ function VariationCard({
             />
             <span className="text-sm">{t('products.fieldManageStock')}</span>
           </label>
+          {/* Status is what WooCommerce reads for «موجود/ناموجود». Without this the merchant cannot
+              clear a stale outofstock flag on a variation that already holds stock. */}
+          <div className="space-y-1.5">
+            <Label>{t('products.fieldStockStatus')}</Label>
+            <Select
+              value={stockStatus}
+              onValueChange={(v) => {
+                setStockStatus(v)
+                scheduleAutosave(true, { stockStatus: v })
+              }}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="instock">{t('products.stockStatus.instock')}</SelectItem>
+                <SelectItem value="outofstock">{t('products.stockStatus.outofstock')}</SelectItem>
+                <SelectItem value="onbackorder">{t('products.stockStatus.onbackorder')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           {manageStock ? (
             <>
               <Label>{t('products.fieldStock')}</Label>

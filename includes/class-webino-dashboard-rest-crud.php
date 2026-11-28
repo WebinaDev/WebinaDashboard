@@ -731,6 +731,17 @@ class Webino_Dashboard_REST_Crud {
 
 		register_rest_route(
 			self::NS,
+			'/shop/products/(?P<id>\d+)/variations/repair-stock',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'product_variations_repair_stock' ),
+				'permission_callback' => function () {
+					return Webino_Dashboard_Rest_Base::can( 'edit_products' ); },
+			)
+		);
+
+		register_rest_route(
+			self::NS,
 			'/shop/products/(?P<id>\d+)/variations/bulk',
 			array(
 				'methods'             => 'POST',
@@ -5808,11 +5819,19 @@ class Webino_Dashboard_REST_Crud {
 			}
 		} elseif ( $v->get_manage_stock() ) {
 			// UI often sends qty without status; WC is_in_stock() keys off stock_status.
-			$qty = $v->get_stock_quantity();
-			$v->set_stock_status( ( null !== $qty && (int) $qty > 0 ) ? 'instock' : 'outofstock' );
+			// Only derive when a quantity is actually known — an uncounted variation (qty null)
+			// must keep whatever status the merchant set instead of being forced to ناموجود.
+			self::align_variation_stock_status_with_qty( $v );
 		} elseif ( null !== $request->get_param( 'manage_stock' ) ) {
 			// Stock management turned off without explicit status → treat as available.
 			$v->set_stock_status( 'instock' );
+		} elseif ( null !== $request->get_param( 'stock_quantity' ) ) {
+			// Quantity written while "ردیابی موجودی" stays off (the editor autosaves the qty field
+			// and the toggle as separate requests). Nothing above derives the status in that case,
+			// so a variation left with `_stock_status=outofstock` from an earlier zero-qty save stays
+			// ناموجود on the storefront even though it now holds stock. Scoped to quantity writes so
+			// an unrelated save (sku, weight…) never overrides a status the merchant set on purpose.
+			self::align_variation_stock_status_with_qty( $v );
 		}
 		if ( null !== $request->get_param( 'image_id' ) ) {
 			$img = (int) $request->get_param( 'image_id' );
@@ -6098,24 +6117,67 @@ class Webino_Dashboard_REST_Crud {
 	}
 
 	/**
+	 * Derive one variation's stock_status from its own quantity.
+	 *
+	 * Used when a save writes `stock_quantity` but neither `stock_status` nor `manage_stock`
+	 * (the editor autosaves the qty field and the «ردیابی موجودی» toggle as separate requests).
+	 * Without this, a variation flagged `outofstock` from an earlier zero-qty save keeps that flag
+	 * forever and every colour on the storefront reads ناموجود even though stock was added back.
+	 *
+	 * Respects backorders and never touches the stored status when the quantity is unknown.
+	 *
+	 * @param WC_Product_Variation $v Variation.
+	 * @return void
+	 */
+	private static function align_variation_stock_status_with_qty( $v ) {
+		if ( ! is_object( $v ) || ! is_a( $v, 'WC_Product_Variation' ) ) {
+			return;
+		}
+		$qty = $v->get_stock_quantity( 'edit' );
+		if ( null === $qty || '' === $qty ) {
+			// Quantity unknown (never counted): the merchant's status is authoritative.
+			return;
+		}
+		if ( (int) $qty > 0 ) {
+			$want = 'instock';
+		} elseif ( 'yes' === $v->get_backorders() || 'notify' === $v->get_backorders() ) {
+			$want = 'onbackorder';
+		} else {
+			$want = 'outofstock';
+		}
+		if ( (string) $v->get_stock_status( 'edit' ) !== $want ) {
+			$v->set_stock_status( $want );
+		}
+	}
+
+	/**
 	 * Align variation stock_status with qty when manage_stock is on (repair legacy saves).
 	 *
 	 * @param int $parent_id Parent product ID.
 	 * @return void
 	 */
-	public static function repair_variable_children_stock_status( $parent_id ) {
+	public static function repair_variable_children_stock_status( $parent_id, $dry_run = false ) {
+		$report = array(
+			'parent'  => (int) $parent_id,
+			'checked' => 0,
+			'fixed'   => 0,
+			'skipped' => 0,
+			'items'   => array(),
+		);
 		$parent = wc_get_product( (int) $parent_id );
 		if ( ! $parent || ! $parent->is_type( 'variable' ) ) {
-			return;
+			return $report;
 		}
 		foreach ( $parent->get_children() as $vid ) {
 			$v = wc_get_product( (int) $vid );
 			if ( ! $v || ! $v->is_type( 'variation' ) || ! $v->get_manage_stock() ) {
 				continue;
 			}
+			++$report['checked'];
 			$qty = $v->get_stock_quantity();
 			if ( null === $qty ) {
 				// Quantity unknown (stock never counted): the merchant's status is authoritative.
+				++$report['skipped'];
 				continue;
 			}
 			$qty = (int) $qty;
@@ -6131,9 +6193,20 @@ class Webino_Dashboard_REST_Crud {
 			if ( $current === $want ) {
 				continue;
 			}
-			$v->set_stock_status( $want );
-			$v->save();
+			if ( ! $dry_run ) {
+				$v->set_stock_status( $want );
+				$v->save();
+			}
+			++$report['fixed'];
+			$report['items'][] = array(
+				'id'     => (int) $vid,
+				'from'   => $current,
+				'to'     => $want,
+				'qty'    => $qty,
+				'status' => $dry_run ? 'would_fix' : 'fixed',
+			);
 		}
+		return $report;
 	}
 
 	/**
@@ -6195,6 +6268,31 @@ class Webino_Dashboard_REST_Crud {
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
 	 */
+	/**
+	 * Re-derive every variation's stock status from its own quantity.
+	 *
+	 * Body: { dry_run?: bool }. The merchant runs this when a whole colour range shows ناموجود
+	 * although the variations hold stock — the old save path left `_stock_status=outofstock`
+	 * behind on quantity-only saves.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function product_variations_repair_stock( $request ) {
+		$parent_id = (int) $request['id'];
+		$parent    = function_exists( 'wc_get_product' ) ? wc_get_product( $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			return new WP_Error( 'invalid_parent', __( 'Not a variable product.', 'webino-dashboard' ), array( 'status' => 400 ) );
+		}
+		$dry_param = $request->get_param( 'dry_run' );
+		$dry_run   = null !== $dry_param && (bool) rest_sanitize_boolean( $dry_param );
+		$report    = self::repair_variable_children_stock_status( $parent_id, $dry_run );
+		if ( ! $dry_run ) {
+			self::sync_variable_parent( $parent_id );
+		}
+		return new WP_REST_Response( array_merge( $report, array( 'dry_run' => $dry_run ) ) );
+	}
+
 	/**
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
@@ -6392,7 +6490,10 @@ class Webino_Dashboard_REST_Crud {
 		if ( null !== $request->get_param( 'stock_quantity' ) && null === $request->get_param( 'manage_stock' ) ) {
 			$sub->set_param( 'manage_stock', true );
 		}
-
+		// "Set stock for all variations" must also publish the status: WooCommerce reads
+		// `_stock_status`, so a variation left flagged outofstock stays ناموجود on the storefront
+		// even after its quantity is filled in. `apply_variation_request()` derives the status
+		// from the quantity it just wrote, so no extra param is needed here.
 		$updated  = 0;
 		$children = $parent->get_children();
 		foreach ( $children as $vid ) {
