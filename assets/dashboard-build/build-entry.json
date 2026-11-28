@@ -1,7 +1,7 @@
 {
-  "js": "assets/index-CPRbw_sJ.js",
+  "js": "assets/index-DK_4wLIf.js",
   "css": "assets/index-CdRFdH9N.css",
-  "shared": "assets/dashboard-shell-DdyIk9gU.js",
+  "shared": "assets/dashboard-shell-Bhc9kLGu.js",
   "importMap": {
     "react": "shared/react.js",
     "react/jsx-runtime": "shared/react_jsx-runtime.js",
@@ -15,6 +15,6 @@
     "react-i18next": "shared/react-i18next.js",
     "sonner": "shared/sonner.js"
   },
-  "builtAt": "2026-11-28T21:26:09.507Z",
-  "pluginVersion": "0.10.2"
+  "builtAt": "2026-11-28T21:46:55.486Z",
+  "pluginVersion": "0.10.3"
 }
