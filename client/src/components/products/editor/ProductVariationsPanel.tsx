@@ -455,6 +455,31 @@ export function ProductVariationsPanel({
     onError: (e: Error) => toastApiError(t, e),
   })
 
+  // WooCommerce greys an attribute choice out when the variation has no price or is not
+  // published, so the storefront can show every colour as ناموجود while this editor looks fine.
+  const repairVisibility = useMutation({
+    mutationFn: () =>
+      apiFetch<{ fixed: number; checked: number; blocking: number; items?: unknown[] }>(
+        `shop/products/${productId}/variations/repair-visibility`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fill_from_parent: true }),
+        },
+      ),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['product-variations', productId] })
+      void qc.invalidateQueries({ queryKey: ['product', productId] })
+      const blocking = res.blocking ?? 0
+      if (blocking > 0) {
+        toast.warning(t('products.editor.repairVisibilityBlocked', { count: blocking }))
+        return
+      }
+      toast.success(t('products.editor.repairVisibilityDone', { count: res.fixed ?? 0 }))
+    },
+    onError: (e: Error) => toastApiError(t, e),
+  })
+
   const bulk = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {}
@@ -621,6 +646,15 @@ export function ProductVariationsPanel({
             onClick={() => void repairStock.mutateAsync()}
           >
             {t('products.editor.repairStock')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={items.length === 0 || repairVisibility.isPending}
+            onClick={() => void repairVisibility.mutateAsync()}
+          >
+            {t('products.editor.repairVisibility')}
           </Button>
         </div>
 
