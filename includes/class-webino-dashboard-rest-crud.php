@@ -731,6 +731,17 @@ class Webino_Dashboard_REST_Crud {
 
 		register_rest_route(
 			self::NS,
+			'/shop/products/(?P<id>\d+)/variations/repair-visibility',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'product_variations_repair_visibility' ),
+				'permission_callback' => function () {
+					return Webino_Dashboard_Rest_Base::can( 'edit_products' ); },
+			)
+		);
+
+		register_rest_route(
+			self::NS,
 			'/shop/products/(?P<id>\d+)/variations/repair-stock',
 			array(
 				'methods'             => 'POST',
@@ -3340,6 +3351,12 @@ class Webino_Dashboard_REST_Crud {
 		$created   = 0;
 		$parent_id = (int) $parent->get_id();
 		$batch     = max( 0, (int) $batch );
+		// A child saved without a price is invisible to WooCommerce (variation_is_visible() needs a
+		// non-empty `_price`), so a freshly generated matrix would look entirely ناموجود and
+		// unselectable on the storefront until every row is priced by hand. Seed the parent's
+		// regular price so the matrix is sellable immediately and obvious to the merchant.
+		$seed_regular = (string) $parent->get_regular_price( 'edit' );
+		$seed_sale    = (string) $parent->get_sale_price( 'edit' );
 		foreach ( $possible as $combo ) {
 			if ( ! is_array( $combo ) || array() === $combo ) {
 				continue;
@@ -3351,6 +3368,12 @@ class Webino_Dashboard_REST_Crud {
 			$variation->set_parent_id( $parent_id );
 			$variation->set_status( 'publish' );
 			$variation->set_attributes( $combo );
+			if ( '' !== trim( $seed_regular ) ) {
+				$variation->set_regular_price( $seed_regular );
+			}
+			if ( '' !== trim( $seed_sale ) ) {
+				$variation->set_sale_price( $seed_sale );
+			}
 			$variation_id = $variation->save();
 			if ( $variation_id > 0 ) {
 				do_action( 'product_variation_linked', $variation_id );
@@ -5061,6 +5084,12 @@ class Webino_Dashboard_REST_Crud {
 
 		if ( $p->is_type( 'variable' ) ) {
 			self::repair_variable_children_stock_status( $id );
+			// Saving the parent is the moment a merchant expects the storefront to match what they
+			// just saw in the editor, so make unselectable children selectable here as well:
+			// publish them, rewrite a stale `_price`, and give price-less children the parent price.
+			if ( class_exists( 'WC_Product_Variation' ) ) {
+				self::repair_variable_variation_visibility( $id, false, true );
+			}
 			self::sync_variable_parent( $id );
 		}
 
@@ -6294,6 +6323,160 @@ class Webino_Dashboard_REST_Crud {
 	}
 
 	/**
+	 * Diagnose (and repair) why a variable product's variations cannot be bought.
+	 *
+	 * The storefront greys out an attribute choice when WooCommerce's variation JSON has
+	 * `variation_is_active === false` — and that flag is true only when the child is *published*
+	 * AND `get_price()` is not `''` (see WC_Product_Variation::variation_is_visible() and
+	 * ::variation_is_active()). Every colour then renders «ناموجود» even though the editor shows
+	 * them fine, because the editor reads WP post status and raw prices directly.
+	 *
+	 * Two write paths in this plugin produced exactly that state:
+	 *   - `create_variations_from_slug_map()` / WC's `create_all_product_variations()` create
+	 *     children with no price at all, so a freshly generated matrix is fully invisible until
+	 *     every single variation is priced by hand;
+	 *   - variations that inherit their price from the parent were never filled in either.
+	 *
+	 * This pass reports each child's problem and, when applying, fixes the three safe-to-fix
+	 * causes: a non-published status, a missing/inconsistent `_price` meta, and — only when the
+	 * request explicitly allows it — an empty price filled from the parent's regular price.
+	 *
+	 * @param int  $parent_id      Parent product ID.
+	 * @param bool $dry_run        When true nothing is written.
+	 * @param bool $fill_from_parent Fill an empty child price from the parent's regular price.
+	 * @return array<string,mixed>
+	 */
+	public static function repair_variable_variation_visibility( $parent_id, $dry_run = false, $fill_from_parent = false ) {
+		$report = array(
+			'parent'   => (int) $parent_id,
+			'checked'  => 0,
+			'fixed'    => 0,
+			'skipped'  => 0,
+			'blocking' => 0,
+			'items'    => array(),
+		);
+		$parent = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			return $report;
+		}
+		$parent_regular = function_exists( 'wc_format_decimal' )
+			? (string) wc_format_decimal( (string) $parent->get_regular_price( 'edit' ) )
+			: (string) $parent->get_regular_price( 'edit' );
+
+		foreach ( (array) $parent->get_children() as $vid ) {
+			$v = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $vid ) : null;
+			if ( ! $v || ! is_object( $v ) || ! method_exists( $v, 'is_type' ) || ! $v->is_type( 'variation' ) ) {
+				continue;
+			}
+			++$report['checked'];
+
+			$problems = array();
+			$status   = (string) get_post_status( (int) $vid );
+			if ( 'publish' !== $status ) {
+				$problems[] = 'not_published';
+			}
+			// WooCommerce reads `_price` for `variation_is_visible()`, and only save() writes it.
+			// Compare it against the price this child *should* have, derived from its own
+			// regular/sale meta — `get_price()` is not a usable oracle here because it can answer
+			// from a cached/derived prop while the stored meta is still wrong.
+			$regular      = (string) $v->get_regular_price( 'edit' );
+			$sale         = (string) $v->get_sale_price( 'edit' );
+			$expected     = '';
+			if ( '' !== $sale && ( '' === $regular || (float) $sale < (float) $regular ) ) {
+				$expected = $sale;
+			} elseif ( '' !== $regular ) {
+				$expected = $regular;
+			}
+			$stored_price = trim( (string) get_post_meta( (int) $vid, '_price', true ) );
+			if ( '' === $expected ) {
+				// No regular and no sale: the child is genuinely unpriced.
+				$problems[] = 'empty_price';
+			} elseif ( '' === $stored_price ) {
+				$problems[] = 'missing_price_meta';
+			} elseif ( ! is_numeric( $stored_price ) || (float) $stored_price !== (float) $expected ) {
+				$problems[] = 'stale_price_meta';
+			}
+
+			$fixed = array();
+			if ( ! $dry_run ) {
+				if ( in_array( 'not_published', $problems, true ) ) {
+					$v->set_status( 'publish' );
+					$fixed[] = 'published';
+				}
+				if ( in_array( 'empty_price', $problems, true ) && $fill_from_parent && '' !== trim( $parent_regular ) ) {
+					$v->set_regular_price( $parent_regular );
+					$fixed[] = 'price_from_parent';
+				}
+				// A plain save() is what makes WC write `_price` from regular/sale, so run it
+				// whenever the stored meta disagrees with the child's own price fields.
+				$needs_price_write = (bool) array_intersect(
+					$problems,
+					array( 'missing_price_meta', 'stale_price_meta', 'empty_price' )
+				);
+				if ( $fixed || $needs_price_write ) {
+					$v->save();
+					if ( function_exists( 'wc_delete_product_transients' ) ) {
+						wc_delete_product_transients( (int) $vid );
+					}
+					if ( $needs_price_write ) {
+						$fixed[] = 'price_meta_rewritten';
+					}
+				}
+			}
+
+			if ( $fixed ) {
+				++$report['fixed'];
+			} else {
+				++$report['skipped'];
+			}
+			if ( in_array( 'empty_price', $problems, true ) && ! in_array( 'price_from_parent', $fixed, true ) ) {
+				// Unfixable here: the merchant must set a price, or ask for the parent fill.
+				++$report['blocking'];
+			}
+			if ( $problems ) {
+				$report['items'][] = array(
+					'id'       => (int) $vid,
+					'status'   => $status,
+					'price'    => $expected,
+					'problems' => $problems,
+					'fixed'    => $fixed,
+					'visible'  => method_exists( $v, 'variation_is_visible' ) ? (bool) $v->variation_is_visible() : null,
+				);
+			}
+		}
+
+		if ( $report['fixed'] > 0 && ! $dry_run ) {
+			self::sync_variable_parent( (int) $parent_id );
+			if ( function_exists( 'wc_delete_product_transients' ) ) {
+				wc_delete_product_transients( (int) $parent_id );
+			}
+			$report['remaining'] = self::repair_variable_variation_visibility( $parent_id, true, false );
+		}
+
+		return $report;
+	}
+
+	/**
+	 * Report (and optionally repair) variations the storefront refuses to sell.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function product_variations_repair_visibility( $request ) {
+		$parent_id = (int) $request['id'];
+		$parent    = function_exists( 'wc_get_product' ) ? wc_get_product( $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			return new WP_Error( 'invalid_parent', __( 'Not a variable product.', 'webino-dashboard' ), array( 'status' => 400 ) );
+		}
+		$dry_param = $request->get_param( 'dry_run' );
+		$dry_run   = null !== $dry_param && (bool) rest_sanitize_boolean( $dry_param );
+		$fill      = null !== $request->get_param( 'fill_from_parent' )
+			&& (bool) rest_sanitize_boolean( $request->get_param( 'fill_from_parent' ) );
+		$report    = self::repair_variable_variation_visibility( $parent_id, $dry_run, $fill );
+		return new WP_REST_Response( array_merge( $report, array( 'dry_run' => $dry_run ) ) );
+	}
+
+	/**
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response|WP_Error
 	 */
@@ -6606,6 +6789,12 @@ class Webino_Dashboard_REST_Crud {
 		if ( 0 === $created && ! empty( $slug_map ) ) {
 			$created = self::create_variations_from_slug_map( $parent, $slug_map, $batch );
 		}
+		if ( $created > 0 ) {
+			// WC's own create_all_product_variations() inserts children with no price, which leaves
+			// them invisible (and therefore unselectable) on the storefront. Fill them from the
+			// parent right away so a fresh matrix is sellable instead of looking fully ناموجود.
+			self::seed_child_prices_from_parent( $parent_id );
+		}
 
 		$refreshed = wc_get_product( $parent_id );
 		if ( $refreshed && $refreshed->is_type( 'variable' ) ) {
@@ -6646,6 +6835,54 @@ class Webino_Dashboard_REST_Crud {
 				'next_offset' => $remaining > 0 ? 1 : $total,
 			)
 		);
+	}
+
+	/**
+	 * Give price-less variations the parent's price.
+	 *
+	 * `WC_Product_Variation::variation_is_visible()` is `publish && '' !== get_price()`, and
+	 * WooCommerce's own matrix generator does not price what it creates. Without this, every
+	 * colour of a just-generated product reads ناموجود and cannot be selected — the editor hides
+	 * that because it reads post status and raw props directly.
+	 *
+	 * Only touches children with no regular *and* no sale price, so prices the merchant already
+	 * set (including deliberately free variations) are never overwritten.
+	 *
+	 * @param int $parent_id Parent product ID.
+	 * @return int Number of children seeded.
+	 */
+	public static function seed_child_prices_from_parent( $parent_id ) {
+		$parent = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			return 0;
+		}
+		$regular = (string) $parent->get_regular_price( 'edit' );
+		$sale    = (string) $parent->get_sale_price( 'edit' );
+		if ( '' === trim( $regular ) && '' === trim( $sale ) ) {
+			return 0;
+		}
+		$seeded = 0;
+		foreach ( (array) $parent->get_children() as $vid ) {
+			$v = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $vid ) : null;
+			if ( ! $v || ! is_object( $v ) || ! method_exists( $v, 'is_type' ) || ! $v->is_type( 'variation' ) ) {
+				continue;
+			}
+			if ( '' !== trim( (string) $v->get_regular_price( 'edit' ) ) || '' !== trim( (string) $v->get_sale_price( 'edit' ) ) ) {
+				continue;
+			}
+			if ( '' !== trim( $regular ) ) {
+				$v->set_regular_price( $regular );
+			}
+			if ( '' !== trim( $sale ) ) {
+				$v->set_sale_price( $sale );
+			}
+			$v->save();
+			++$seeded;
+		}
+		if ( $seeded > 0 ) {
+			self::sync_variable_parent( (int) $parent_id );
+		}
+		return $seeded;
 	}
 
 	/**
