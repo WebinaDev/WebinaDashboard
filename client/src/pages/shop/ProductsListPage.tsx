@@ -218,10 +218,9 @@ export default function ProductsListPage() {
   })
   const enableProductLabel = docsQ.data?.enable_product_label !== false
 
-  const items = q.data?.items ?? []
+  const items = useMemo(() => q.data?.items ?? [], [q.data])
   const found = q.data?.found ?? 0
   const productStats = statsQ.data?.products
-  const itemIdKey = useMemo(() => items.map((r) => r.id).join(','), [items])
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -231,7 +230,7 @@ export default function ProductsListPage() {
       if (next.length === prev.length) return prev
       return next
     })
-  }, [itemIdKey, items])
+  }, [items])
 
   const productStatItems = useMemo(() => {
     if (!productStats) {

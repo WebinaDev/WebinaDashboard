@@ -259,7 +259,7 @@ export default function OrdersListPage() {
       { id: 'completed', label: t('orders.stats.completed'), value: stats.completed },
       { id: 'pending', label: t('orders.stats.pending'), value: stats.pending },
     ]
-  }, [stats, t, i18n.language])
+  }, [stats, t])
 
   return (
     <PageShell

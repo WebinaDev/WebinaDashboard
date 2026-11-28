@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { toastApiError } from '@/lib/apiError'
 
+import { attributeRowKey } from '@/components/products/editor/attribute-row-key'
 import { ProductAttributeGroupsPanel } from '@/components/products/editor/ProductAttributeGroupsPanel'
 import { ProductAttributeTermsPicker } from '@/components/products/editor/ProductAttributeTermsPicker'
 import { Button } from '@/components/ui/button'
@@ -92,7 +93,7 @@ function resolveDefaultTermId(value: string, terms: AttributeTerm[]): string {
   if (!trimmed || terms.length === 0) {
     return ''
   }
-  let decoded = trimmed
+  let decoded: string
   try {
     decoded = decodeURIComponent(trimmed)
   } catch {
@@ -201,11 +202,6 @@ function OrderConfigDefaultSelect({
       </Select>
     </div>
   )
-}
-
-export function attributeRowKey(row: AttributeRow): string {
-  if (row.attribute_id != null && row.attribute_id > 0) return `id:${row.attribute_id}`
-  return `name:${row.name}`
 }
 
 type SortableAttributeRowProps = {
@@ -397,7 +393,7 @@ export function ProductAttributesPanel({
     queryFn: () => apiFetch<{ items: GlobalAttribute[] }>('shop/attributes'),
   })
 
-  const globalItems = globalQ.data?.items ?? []
+  const globalItems = useMemo(() => globalQ.data?.items ?? [], [globalQ.data])
 
   const selectedIds = useMemo(
     () => new Set(attributes.map((r) => r.attribute_id).filter((id): id is number => Boolean(id))),

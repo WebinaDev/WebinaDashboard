@@ -8,7 +8,7 @@ import {
   useNotifySettingsQuery,
   type NotifySettings,
   type OtpSettings,
-} from '@/components/notifications/SiteNotificationsPanel'
+} from '@/components/notifications/notify-settings-query'
 import { QueryErrorState } from '@/components/QueryErrorState'
 import { FormSettingsSkeleton } from '@/components/skeletons'
 import { Button } from '@/components/ui/button'

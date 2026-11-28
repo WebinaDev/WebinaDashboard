@@ -9,96 +9,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { translateOrderStatus } from '@/lib/enumLabels'
+import {
+  buildOrderStatusSteps,
+  currentStepIndex,
+  isCancelHiddenStatus,
+  isPipelineStatusSlug,
+  type StatusOption,
+} from '@/lib/order-status-pipeline'
 import { cn } from '@/lib/utils'
-
-export type StatusOption = { slug: string; label: string }
-
-export type OrderStatusStepId = 'processing' | 'packaged' | 'ready' | 'ship' | 'completed'
-
-export type OrderStatusStep = {
-  id: OrderStatusStepId
-  /** WC status to apply; null means open ship dialog */
-  status: string | null
-  labelKey: string
-}
-
-const PACKAGED_ALIASES = new Set(['webino-packaged', 'packaged', 'webino-in-stock', 'pws-packaged'])
-const READY_ALIASES = new Set(['webino-ready-to-ship', 'ready-to-ship'])
-const SHIP_ALIASES = new Set([
-  'post',
-  'courier',
-  'tipax',
-  'chapar',
-  'dekapost',
-  'webino-post',
-  'webino-courier',
-  'webino-tipax',
-  'webino-chapar',
-  'webino-dekapost',
-  'webino-shipping',
-  'bslm-shipping',
-  'bslm-preparation',
-])
-const COMPLETED_ALIASES = new Set(['completed', 'bslm-completed'])
-const PROCESSING_ALIASES = new Set(['processing', 'pending', 'on-hold', 'pending_on_create', 'pending_on_status'])
-const CANCEL_HIDDEN_STATUSES = new Set(['cancelled', 'refunded', 'failed'])
-
-const PIPELINE_STATUS_SLUGS = new Set([
-  ...PROCESSING_ALIASES,
-  ...PACKAGED_ALIASES,
-  ...READY_ALIASES,
-  ...SHIP_ALIASES,
-  ...COMPLETED_ALIASES,
-])
-
-function resolveAvailableSlug(preferred: string[], available: Set<string>): string | null {
-  for (const s of preferred) {
-    if (available.has(s)) return s
-  }
-  return preferred[0] ?? null
-}
-
-export function buildOrderStatusSteps(availableStatuses: StatusOption[]): OrderStatusStep[] {
-  const avail = new Set(availableStatuses.map((s) => s.slug))
-  const packaged = resolveAvailableSlug(['webino-packaged', 'packaged'], avail) || 'webino-packaged'
-  const ready = resolveAvailableSlug(['webino-ready-to-ship'], avail) || 'webino-ready-to-ship'
-  return [
-    { id: 'processing', status: 'processing', labelKey: 'orders.statusStep.processing' },
-    { id: 'packaged', status: packaged, labelKey: 'orders.statusStep.packaged' },
-    { id: 'ready', status: ready, labelKey: 'orders.statusStep.ready' },
-    { id: 'ship', status: null, labelKey: 'orders.statusStep.ship' },
-    { id: 'completed', status: 'completed', labelKey: 'orders.statusStep.completed' },
-  ]
-}
-
-export function currentStepIndex(status: string): number {
-  const s = status.replace(/^wc-/, '')
-  if (COMPLETED_ALIASES.has(s)) return 4
-  if (SHIP_ALIASES.has(s)) return 3
-  if (READY_ALIASES.has(s)) return 2
-  if (PACKAGED_ALIASES.has(s)) return 1
-  if (PROCESSING_ALIASES.has(s)) return 0
-  return -1
-}
-
-export function isShipStatus(status: string): boolean {
-  return SHIP_ALIASES.has(status.replace(/^wc-/, ''))
-}
-
-/** Map tracking SMS provider kind → preferred WC status slug. */
-export function statusForTrackingProvider(kind: string, availableStatuses: StatusOption[]): string {
-  const avail = new Set(availableStatuses.map((s) => s.slug))
-  const map: Record<string, string[]> = {
-    post: ['webino-post', 'post'],
-    courier: ['webino-courier', 'courier'],
-    tipax: ['webino-tipax', 'tipax'],
-    chapar: ['webino-chapar', 'chapar'],
-    dekapost: ['webino-dekapost', 'dekapost', 'webino-post', 'post'],
-    other: ['webino-shipping', 'webino-ready-to-ship', 'processing'],
-  }
-  const preferred = map[kind] || map.other
-  return resolveAvailableSlug(preferred, avail) || preferred[0] || 'processing'
-}
 
 type OrderStatusStepperProps = {
   currentStatus: string
@@ -120,9 +38,9 @@ export function OrderStatusStepper({
   const { t } = useTranslation()
   const steps = buildOrderStatusSteps(availableStatuses)
   const active = currentStepIndex(currentStatus)
-  const otherStatuses = availableStatuses.filter((s) => !PIPELINE_STATUS_SLUGS.has(s.slug))
+  const otherStatuses = availableStatuses.filter((s) => !isPipelineStatusSlug(s.slug))
   const statusSlug = currentStatus.replace(/^wc-/, '')
-  const showCancel = Boolean(onCancel) && !CANCEL_HIDDEN_STATUSES.has(statusSlug)
+  const showCancel = Boolean(onCancel) && !isCancelHiddenStatus(statusSlug)
 
   return (
     <div className="space-y-3">

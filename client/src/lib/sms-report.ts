@@ -351,7 +351,7 @@ export function normalizeSmsLines(
 
 export function isUnixFuture(value: unknown): boolean {
   if (value == null || value === '') return false
-  let ms = 0
+  let ms: number
   if (typeof value === 'number') {
     ms = value > 1e12 ? value : value * 1000
   } else {

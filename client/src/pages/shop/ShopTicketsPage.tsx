@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input'
 import { useQueryErrorToast } from '@/hooks/useQueryErrorToast'
 import { apiFetch } from '@/lib/api'
 import { formatDisplayDateTime } from '@/lib/date'
-import { ticketStatusLabel, type SupportTicket } from '@/pages/account/AccountTicketsPage'
+import { ticketStatusLabel } from '@/pages/account/ticket-labels'
+import type { SupportTicket } from '@/pages/account/AccountTicketsPage'
 
 type TicketsPayload = { items: SupportTicket[]; total: number; page: number }
 

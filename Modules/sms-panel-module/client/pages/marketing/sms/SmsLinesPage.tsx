@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { SmsServiceBanner, isSmsUnavailable } from '@/components/marketing/SmsServiceBanner'
+import { SmsServiceBanner } from '@/components/marketing/SmsServiceBanner'
+import { isSmsUnavailable } from '@/components/marketing/sms-banner-state'
 import { ScrollTable } from '@/components/ScrollTable'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'

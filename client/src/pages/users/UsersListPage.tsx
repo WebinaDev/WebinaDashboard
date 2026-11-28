@@ -179,7 +179,7 @@ export default function UsersListPage() {
     onSettled: () => setDeletingId(null),
   })
 
-  const items = usersQ.data?.items ?? []
+  const items = useMemo(() => usersQ.data?.items ?? [], [usersQ.data])
   const found = isBotMode ? (botUsersQ.data?.total_users ?? 0) : (usersQ.data?.found ?? 0)
   const botUsers = botUsersQ.data?.users ?? []
   const botPerPage = botUsersQ.data?.per_page ?? 20
@@ -195,7 +195,7 @@ export default function UsersListPage() {
       { id: 'customers', label: t('users.stats.customers'), value: customers },
       { id: 'partners', label: t('users.stats.partners'), value: partners },
     ]
-  }, [isBotMode, found, listStats, items, t, i18n.language])
+  }, [isBotMode, found, listStats, items, t])
 
   const botFilters: { id: BotFilter; label: string }[] = [
     { id: 'all', label: t('users.filter.botAll') },

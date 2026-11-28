@@ -390,7 +390,7 @@ export function CategoryManager({
   })
   useQueryErrorToast(catsQ)
 
-  const items = catsQ.data?.items ?? []
+  const items = useMemo(() => catsQ.data?.items ?? [], [catsQ.data])
   const stats = catsQ.data?.stats
   const tree = useMemo(() => buildCategoryTree(items), [items])
   const locale = i18n.language
@@ -401,7 +401,7 @@ export function CategoryManager({
       { id: 'with', label: t('categories.stats.withPosts'), value: stats.with_posts },
       { id: 'empty', label: t('categories.stats.empty'), value: stats.empty },
     ]
-  }, [stats, compact, t, i18n.language])
+  }, [stats, compact, t])
 
   const invalidate = () => void qc.invalidateQueries({ queryKey: ['categories'] })
 

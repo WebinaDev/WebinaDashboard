@@ -107,8 +107,7 @@ export function HomePage() {
     panels?.license?.active ?? boot.data?.license?.active ?? boot.data?.license?.demo ?? false
   const trafficActive = panels?.analytics?.active ?? data?.traffic?.active ?? false
   const trafficOnline = panels?.analytics?.online ?? data?.traffic?.online ?? 0
-  const shopActive =
-    panels?.woocommerce?.active ?? Boolean(data?.products || data?.sales) ?? false
+  const shopActive = panels?.woocommerce?.active ?? Boolean(data?.products || data?.sales)
 
   return (
     <div className="space-y-5">

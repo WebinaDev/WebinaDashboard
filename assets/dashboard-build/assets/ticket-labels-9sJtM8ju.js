@@ -1,0 +1,1 @@
+function e(e,t){return e(`account.ticketStatus.${t}`)}export{e as t};

@@ -37,7 +37,7 @@ import {
 import { getSsrPage } from '@/lib/ssrPage'
 
 const SITE_SCOPE = 'site'
-const OTP_EVENTS = ['otp_login', 'otp_register'] as const
+type OtpEvent = 'otp_login' | 'otp_register'
 
 type SiteSmsQueryData = { ok: boolean; unavailable?: boolean; settings: SiteSmsSettings }
 
@@ -208,7 +208,7 @@ export function SiteSmsSettingsPanel() {
     </>
   )
 
-  const renderOtpBlock = (eventKey: (typeof OTP_EVENTS)[number]) => {
+  const renderOtpBlock = (eventKey: OtpEvent) => {
     const isLogin = eventKey === 'otp_login'
     const enabledKey = isLogin ? 'otp_login_enabled' : 'otp_register_enabled'
     const templateKey = isLogin ? 'otp_login_template' : 'otp_register_template'

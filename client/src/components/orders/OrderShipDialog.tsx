@@ -4,10 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { toastApiError } from '@/lib/apiError'
 
-import {
-  statusForTrackingProvider,
-  type StatusOption,
-} from '@/components/orders/OrderStatusStepper'
+import type { StatusOption } from '@/lib/order-status-pipeline'
+import { statusForTrackingProvider } from '@/lib/order-status-pipeline'
 import type { TrackingProviderOption } from '@/components/orders/OrderTrackingPanel'
 import { Button } from '@/components/ui/button'
 import {

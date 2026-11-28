@@ -23,9 +23,3 @@ export function SmsServiceBanner({ message, onRetry }: SmsServiceBannerProps) {
     </div>
   )
 }
-
-export function isSmsUnavailable(payload: { unavailable?: boolean; ok?: boolean } | undefined): boolean {
-  if (!payload) return false
-  // Only treat explicit CRM/service unavailability — not generic ok:false API errors.
-  return payload.unavailable === true
-}

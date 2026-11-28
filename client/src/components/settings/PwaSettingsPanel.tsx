@@ -90,7 +90,9 @@ export function PwaSettingsPanel() {
   const save = useMutation({
     mutationFn: () => {
       if (!draft) throw new Error('No draft')
-      const { custom_icon_url: _url, ...body } = draft
+      // `custom_icon_url` is a resolved read-only field; drop it before posting.
+      const body = { ...draft }
+      delete (body as { custom_icon_url?: string }).custom_icon_url
       return apiFetch<PwaSettings>('settings/pwa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

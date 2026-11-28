@@ -24,7 +24,9 @@ export function MonthCalendar({ value, onSelect, className }: Props) {
   const fa = isFaLocale(i18n.language)
   const [view, setView] = useState(() => (value && value.isValid() ? value : dayjs()))
 
-  const cursor = monthCursor(view, fa)
+  // `cursor` is derived (and a fresh Dayjs object each render when the calendar is
+  // converted), so memoize it and let `cells` depend on it alone.
+  const cursor = useMemo(() => monthCursor(view, fa), [view, fa])
   const monthLabel = localizeDigits(cursor.format(fa ? 'jMMMM jYYYY' : 'MMMM YYYY'), i18n.language)
   const weekdays = WEEKDAY_KEYS.map((key) => t(key))
 
@@ -35,7 +37,7 @@ export function MonthCalendar({ value, onSelect, className }: Props) {
     const blanks = Array.from({ length: firstDow }, () => null)
     const daysArr = Array.from({ length: days }, (_, i) => start.add(i, 'day'))
     return [...blanks, ...daysArr]
-  }, [cursor, fa])
+  }, [cursor])
 
   const selectedKey = value?.isValid() ? value.format('YYYY-MM-DD') : ''
 

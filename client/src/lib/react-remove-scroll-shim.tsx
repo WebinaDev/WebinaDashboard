@@ -2,7 +2,7 @@ import * as React from "react"
 // Relative import so Vite's `react-remove-scroll` → shim alias does not recurse.
 import { RemoveScroll as BaseRemoveScroll } from "../../node_modules/react-remove-scroll"
 
-import { useAllowBodyScroll } from "@/lib/remove-scroll-gate"
+import { useAllowBodyScroll } from "@/lib/remove-scroll-gate-context"
 
 type RemoveScrollProps = React.ComponentProps<typeof BaseRemoveScroll>
 

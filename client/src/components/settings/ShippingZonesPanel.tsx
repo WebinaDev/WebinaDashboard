@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, MapPin, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -124,7 +124,9 @@ export function ShippingZonesPanel() {
   const activeMethod =
     activeZone?.methods.find((m) => m.instance_id === activeMethodId) ?? activeZone?.methods[0] ?? null
 
-  useEffect(() => {
+  // Both hydration effects key off the *selection* (id + server payload) but read the full
+  // object. Effect events give them the freshest zone/method without re-running on identity churn.
+  const hydrateZone = useEffectEvent(() => {
     if (!activeZone) return
     setZoneName(activeZone.name)
     const locs = activeZone.locations || []
@@ -132,9 +134,12 @@ export function ShippingZonesPanel() {
     setLocStates(locs.filter((l) => l.type === 'state').map((l) => l.code))
     const pc = locs.find((l) => l.type === 'postcode')
     setPostcode(pc?.code ?? '')
+  })
+  useEffect(() => {
+    hydrateZone()
   }, [activeZone?.id, q.data])
 
-  useEffect(() => {
+  const hydrateMethod = useEffectEvent(() => {
     if (!activeMethod) {
       setActiveMethodId(null)
       setMethodDraft({})
@@ -143,6 +148,9 @@ export function ShippingZonesPanel() {
     setActiveMethodId(activeMethod.instance_id)
     setMethodEnabled(activeMethod.enabled)
     setMethodDraft({ ...(activeMethod.settings || {}) })
+  })
+  useEffect(() => {
+    hydrateMethod()
   }, [activeMethod?.instance_id, activeZone?.id, q.data])
 
   const invalidate = () => void qc.invalidateQueries({ queryKey: ['shipping-zones'] })

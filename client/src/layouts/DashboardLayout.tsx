@@ -236,7 +236,7 @@ export function DashboardLayout() {
   const userEmail = bq.data?.user?.email?.trim() || ''
   const userAvatar = bq.data?.user?.avatar
 
-  const sidebarSide = useMemo(() => (i18n.dir() === 'rtl' ? 'right' : 'left'), [i18n.language])
+  const sidebarSide = i18n.dir() === 'rtl' ? 'right' : 'left'
 
   const canAdmin = normalizeCapabilities(bq.data?.capabilities).includes('manage_options')
   const singleNavHint =
