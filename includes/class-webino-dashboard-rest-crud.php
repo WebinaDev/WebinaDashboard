@@ -3352,32 +3352,22 @@ class Webino_Dashboard_REST_Crud {
 		if ( ! $parent || ! $parent->is_type( 'variable' ) || ! function_exists( 'wc_get_product' ) ) {
 			return 0;
 		}
-		$has_blank = false;
-		foreach ( (array) $parent->get_children() as $vid ) {
-			$child = wc_get_product( (int) $vid );
-			if ( ! $child || ! is_object( $child ) || ! method_exists( $child, 'is_type' ) || ! $child->is_type( 'variation' ) ) {
-				continue;
-			}
-			$attrs = $child->get_attributes();
-			if ( ! is_array( $attrs ) || array() === $attrs ) {
-				continue;
-			}
-			$blank = true;
-			foreach ( $attrs as $value ) {
-				if ( '' !== trim( (string) $value ) ) {
-					$blank = false;
-					break;
-				}
-			}
-			if ( $blank ) {
-				$has_blank = true;
-				break;
-			}
-		}
-		if ( ! $has_blank ) {
+		$parent_id = (int) $parent->get_id();
+		if ( $parent_id <= 0 ) {
 			return 0;
 		}
-		$report = self::rebuild_variable_variation_matrix( (int) $parent->get_id(), false );
+		// Dry run first: it is the only trustworthy answer to "is this matrix actually usable?"
+		// (it compares the expected combinations, and spots children stored under a key WooCommerce
+		// refuses to read). Nothing is written when the matrix is fine.
+		$dry = self::rebuild_variable_variation_matrix( $parent_id, true );
+		// Only broken children trigger this, never "a combination is missing": dropping a colour on
+		// purpose is a legitimate merchant decision, and a save must not resurrect it.
+		$needs_work = array() !== ( $dry['blank'] ?? array() )
+			|| array() !== ( $dry['mismatched'] ?? array() );
+		if ( ! $needs_work ) {
+			return 0;
+		}
+		$report = self::rebuild_variable_variation_matrix( $parent_id, false );
 		return (int) ( $report['filled'] ?? 0 ) + (int) ( $report['created'] ?? 0 );
 	}
 
@@ -3407,19 +3397,14 @@ class Webino_Dashboard_REST_Crud {
 			if ( ! $child || ! $child->is_type( 'variation' ) ) {
 				continue;
 			}
-			$child_attrs = $child->get_attributes();
+			// Canonical keys on both sides: `$slug_map` combos are keyed by the parent's axis key
+			// (`pa_x`) while WooCommerce reads a child back as `attribute_pa_x`.
+			$child_attrs = self::canonical_variation_attributes( $child->get_attributes() );
 			// A child with a blank value on every axis is WooCommerce's "Any" wildcard (wp-admin
 			// renders it as «هر رنگ‌بندی»). It does not reserve a combination — treating it as an
 			// existing combo is exactly how a product ends up with seven blank rows and zero
 			// selectable variations.
-			$is_wildcard = true;
-			foreach ( (array) $child_attrs as $attr_value ) {
-				if ( '' !== trim( (string) $attr_value ) ) {
-					$is_wildcard = false;
-					break;
-				}
-			}
-			if ( $is_wildcard || ! is_array( $child_attrs ) || array() === $child_attrs ) {
+			if ( array() === $child_attrs ) {
 				continue;
 			}
 			$existing_attributes[] = $child_attrs;
@@ -3437,13 +3422,32 @@ class Webino_Dashboard_REST_Crud {
 			if ( ! is_array( $combo ) || array() === $combo ) {
 				continue;
 			}
-			if ( in_array( $combo, $existing_attributes, false ) ) { // phpcs:ignore WordPress.PHP.StrictInArray.MissingTrueStrict
+			$canonical_combo = self::canonical_variation_attributes( $combo );
+			if ( array() === $canonical_combo ) {
 				continue;
+			}
+			$taken = false;
+			foreach ( $existing_attributes as $existing ) {
+				if ( $existing === $canonical_combo ) {
+					$taken = true;
+					break;
+				}
+			}
+			if ( $taken ) {
+				continue;
+			}
+			// Store the combination in WooCommerce's own shape. `$combo` is keyed by the parent's
+			// axis key (`pa_x`), but WooCommerce reads a variation back from postmeta as
+			// `attribute_pa_x` and DISCARDS anything else — writing the bare key is what made every
+			// freshly generated child show up as «هر رنگ‌بندی» in wp-admin.
+			$storage = self::build_wc_variation_attributes( $parent, $combo, true );
+			if ( array() === $storage ) {
+				$storage = $combo;
 			}
 			$variation = new WC_Product_Variation();
 			$variation->set_parent_id( $parent_id );
 			$variation->set_status( 'publish' );
-			$variation->set_attributes( $combo );
+			$variation->set_attributes( $storage );
 			if ( '' !== trim( $seed_regular ) ) {
 				$variation->set_regular_price( $seed_regular );
 			}
@@ -3783,8 +3787,16 @@ class Webino_Dashboard_REST_Crud {
 		}
 		foreach ( $storage as $taxonomy => $slug ) {
 			$meta_key = self::variation_storage_meta_key( $taxonomy );
-			if ( '' !== $meta_key ) {
-				update_post_meta( $vid, $meta_key, $slug );
+			if ( '' === $meta_key ) {
+				continue;
+			}
+			update_post_meta( $vid, $meta_key, $slug );
+			// Drop a near-miss key an earlier version wrote (unsanitized `attribute_pa_نام`): the
+			// value is now under the key WooCommerce actually reads, and a leftover duplicate makes
+			// the variation ambiguous on future reads.
+			$legacy_key = 'attribute_' . (string) $taxonomy;
+			if ( $legacy_key !== $meta_key ) {
+				delete_post_meta( $vid, $legacy_key );
 			}
 		}
 	}
@@ -5135,8 +5147,9 @@ class Webino_Dashboard_REST_Crud {
 
 		$pid = $p->get_id();
 		// A variable save is the moment the merchant expects the matrix to be real. If the children
-		// are still WooCommerce's "Any" wildcard they match no shopper selection at all, so repair
-		// them here instead of leaving a parent that only *looks* variable in the dashboard.
+		// are still WooCommerce's "Any" wildcard — or were written under an attribute key WooCommerce
+		// will never read back — no shopper selection can match them, so repair it here instead of
+		// leaving a parent that only *looks* variable in the dashboard.
 		if ( $pid && $is_variable && function_exists( 'wc_get_product' ) ) {
 			$saved_parent = wc_get_product( (int) $pid );
 			if ( $saved_parent && $saved_parent->is_type( 'variable' ) ) {
@@ -5699,10 +5712,6 @@ class Webino_Dashboard_REST_Crud {
 					)
 				)
 			),
-			'image_url'      => (int) $v->get_image_id() > 0
-				? (string) wp_get_attachment_image_url( (int) $v->get_image_id(), 'thumbnail' )
-				: '',
-			'gallery_ids'    => array_map( 'intval', (array) $v->get_gallery_image_ids() ),
 			'weight'         => $v->get_weight(),
 			'length'         => $v->get_length(),
 			'width'          => $v->get_width(),
@@ -6526,6 +6535,13 @@ class Webino_Dashboard_REST_Crud {
 			}
 			if ( array() !== $missing_axes ) {
 				$problems[] = 'filter_any_attributes';
+				// Distinguish "never wrote a value" from "wrote it under a key WooCommerce refuses to
+				// read" (`attribute_pa_نام` vs `attribute_pa_nam`): the second one looks healthy to
+				// any reader that only inspects postmeta, which is why the editor disagreed with
+				// wp-admin for so long.
+				if ( self::variation_has_mismatched_attribute_key( $parent, (int) $vid ) ) {
+					$problems[] = 'attribute_key_mismatch';
+				}
 			}
 			// WooCommerce reads `_price` for `variation_is_visible()`, and only save() writes it.
 			// Compare it against the price this child *should* have, derived from its own
@@ -7027,12 +7043,16 @@ class Webino_Dashboard_REST_Crud {
 	 */
 	public static function rebuild_variable_variation_matrix( $parent_id, $dry_run = false ) {
 		$report = array(
-			'parent'  => (int) $parent_id,
-			'deleted' => 0,
-			'created' => 0,
-			'total'   => 0,
-			'kept'    => array(),
-			'reason'  => '',
+			'parent'   => (int) $parent_id,
+			'deleted'  => 0,
+			'created'  => 0,
+			'filled'   => 0,
+			'removed'  => 0,
+			'total'    => 0,
+			'kept'     => array(),
+			'blank'    => array(),
+			'mismatched' => array(),
+			'reason'   => '',
 		);
 		$parent = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $parent_id ) : null;
 		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
@@ -7055,30 +7075,54 @@ class Webino_Dashboard_REST_Crud {
 			$total *= max( 1, count( (array) $opts ) );
 		}
 		$report['total'] = $total;
+		$axis_names      = array_keys( $axes );
+		$axis_count      = count( $axis_names );
 
-		// Every combination the parent's axes describe, in a stable order.
 		if ( function_exists( 'wc_array_cartesian' ) ) {
 			$possible = array_values( wc_array_cartesian( $slug_map ) );
 		} else {
 			$possible = self::cartesian_variation_combos( $slug_map );
 		}
 		$remaining = $possible;
-		$wildcard  = array();
-		$healthy   = array();
+		// A price that only exists as a WFCP runtime filter is invisible to WooCommerce: it needs a
+		// stored `_regular_price` on the child. Resolve the effective parent price up front.
+		$effective_parent_price = (string) $parent->get_regular_price( 'edit' );
+		if ( '' === trim( $effective_parent_price ) ) {
+			$effective_parent_price = self::computed_parent_regular_price( $parent );
+		}
+		// Children with no stored price at all. WooCommerce needs a real `_regular_price`/`_price`
+		// to show a variation, so this is a repair target even when every attribute is perfect —
+		// the matrix can be structurally healthy and still 100% invisible on the storefront.
+		$unpriced_children = array();
+		foreach ( (array) $parent->get_children() as $uvid ) {
+			$uv = wc_get_product( (int) $uvid );
+			if ( ! $uv || ! is_object( $uv ) || ! method_exists( $uv, 'is_type' ) || ! $uv->is_type( 'variation' ) ) {
+				continue;
+			}
+			if ( '' !== trim( (string) $uv->get_regular_price( 'edit' ) ) || '' !== trim( (string) $uv->get_sale_price( 'edit' ) ) ) {
+				continue;
+			}
+			$unpriced_children[] = (int) $uvid;
+		}
+		$report['unpriced'] = $unpriced_children;
+
+		$wildcard = array();
+		$healthy  = array();
+		$mismatch = array();
 		foreach ( (array) $parent->get_children() as $vid ) {
 			$v = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $vid ) : null;
 			if ( ! $v || ! is_object( $v ) || ! method_exists( $v, 'is_type' ) || ! $v->is_type( 'variation' ) ) {
 				continue;
 			}
-			$attrs = $v->get_attributes();
-			$blank = true;
-			if ( is_array( $attrs ) ) {
-				foreach ( $attrs as $val ) {
-					if ( '' !== trim( (string) $val ) ) {
-						$blank = false;
-						break;
-					}
-				}
+			// Compare in WooCommerce's own key space, so a child stored as `pa_x` (the in-memory
+			// shape) and one stored as `attribute_pa_x` (postmeta) are judged identically.
+			$attrs = self::canonical_variation_attributes( $v->get_attributes() );
+			$blank = array() === $attrs;
+			// A child that has a value under a key WooCommerce will not read back (an unsanitized
+			// `attribute_pa_نام` instead of `attribute_pa_nam`) looks healthy in the dashboard and
+			// blank in wp-admin. Report it as such instead of calling the matrix fine.
+			if ( $blank && self::variation_has_mismatched_attribute_key( $parent, (int) $vid ) ) {
+				$mismatch[] = (int) $vid;
 			}
 			if ( $blank ) {
 				$wildcard[] = (int) $vid;
@@ -7087,15 +7131,19 @@ class Webino_Dashboard_REST_Crud {
 			$healthy[] = (int) $vid;
 			// Reserve the combo this child already occupies so it is never duplicated.
 			foreach ( $remaining as $i => $combo ) {
-				if ( $combo == $attrs ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+				if ( self::canonical_variation_attributes( $combo ) === $attrs ) {
 					unset( $remaining[ $i ] );
 					break;
 				}
 			}
 		}
-		$report['blank']  = $wildcard;
-		$report['kept']   = $healthy;
-		if ( array() === $wildcard ) {
+		$report['blank']      = $wildcard;
+		$report['mismatched'] = $mismatch;
+		$report['kept']       = $healthy;
+		$missing_combos       = array_values( $remaining );
+
+		$can_price = '' !== trim( $effective_parent_price ) && array() !== $unpriced_children;
+		if ( array() === $wildcard && array() === $missing_combos && ! $can_price ) {
 			$report['reason'] = 'nothing_to_rebuild';
 			return $report;
 		}
@@ -7108,69 +7156,89 @@ class Webino_Dashboard_REST_Crud {
 		// merchant's image, gallery, stock or purchase price, and recreating the row would throw
 		// all of that away. A blank child matches *every* combination, so it is free to become any
 		// combination that is not taken yet.
-		$remaining = array_values( $remaining );
-		$filled    = 0;
-		$used      = array();
+		$filled = 0;
+		$used   = array();
 		foreach ( $wildcard as $vid ) {
-			if ( array() === $remaining ) {
+			if ( array() === $missing_combos ) {
 				break;
 			}
 			$victim = wc_get_product( $vid );
 			if ( ! $victim || ! $victim->is_type( 'variation' ) ) {
 				continue;
 			}
-			$combo   = array_shift( $remaining );
-			$storage = self::build_variation_storage_attributes( $parent, $combo, true );
-			if ( ! is_array( $storage ) || array() === $storage || count( $storage ) < count( (array) $axes ) ) {
-				array_unshift( $remaining, $combo );
+			$combo   = array_shift( $missing_combos );
+			$storage = self::build_wc_variation_attributes( $parent, $combo, true );
+			if ( ! is_array( $storage ) || array() === $storage || count( $storage ) !== $axis_count ) {
+				array_unshift( $missing_combos, $combo );
 				continue;
 			}
-			self::save_variation_with_storage_attributes( $victim, $storage );
+			self::persist_variation_storage_attributes( $victim, $storage );
 			++$filled;
 			$used[] = $vid;
 		}
 		$report['filled'] = $filled;
 
-		// Whatever is still missing (more combinations than blank children) is created normally.
+		// Whatever is still missing is created normally (this also skips combos now taken).
 		$created           = (int) self::create_variations_from_slug_map( $parent, $slug_map, 0 );
 		$report['created'] = $created;
 
-		if ( $created > 0 || $filled > 0 ) {
-			// Only now remove leftovers: a child that is still blank on every axis and still has no
-			// price carries no merchant data, so dropping it cannot lose anything.
-			$removed = 0;
-			foreach ( $wildcard as $vid ) {
-				if ( in_array( $vid, $used, true ) ) {
-					continue;
-				}
-				$victim = wc_get_product( $vid );
-				if ( ! $victim || ! $victim->is_type( 'variation' ) ) {
-					continue;
-				}
-				$still_blank = true;
-				foreach ( (array) $victim->get_attributes() as $val ) {
-					if ( '' !== trim( (string) $val ) ) {
-						$still_blank = false;
-						break;
-					}
-				}
-				$unpriced = '' === trim( (string) $victim->get_regular_price( 'edit' ) )
-					&& '' === trim( (string) $victim->get_sale_price( 'edit' ) );
-				if ( ! $still_blank || ! $unpriced ) {
-					continue;
-				}
-				if ( method_exists( $victim, 'delete' ) ) {
-					$victim->delete( true );
-					++$removed;
+		// Children that are still blank on every axis and still unpriced carry no merchant data, so
+		// dropping them cannot lose anything. Anything with data is reported, never deleted.
+		$removed = 0;
+		foreach ( $wildcard as $vid ) {
+			if ( in_array( $vid, $used, true ) ) {
+				continue;
+			}
+			$victim = wc_get_product( $vid );
+			if ( ! $victim || ! $victim->is_type( 'variation' ) ) {
+				continue;
+			}
+			$still_blank = true;
+			foreach ( (array) $victim->get_attributes() as $val ) {
+				if ( '' !== trim( (string) $val ) ) {
+					$still_blank = false;
+					break;
 				}
 			}
-			$report['removed'] = $removed;
-			$report['deleted'] = $removed;
+			$has_no_price = '' === trim( (string) $victim->get_regular_price( 'edit' ) )
+				&& '' === trim( (string) $victim->get_sale_price( 'edit' ) );
+			if ( ! $still_blank || ! $has_no_price ) {
+				continue;
+			}
+			if ( method_exists( $victim, 'delete' ) ) {
+				$victim->delete( true );
+				++$removed;
+			}
+		}
+		$report['removed'] = $removed;
+		$report['deleted'] = $removed;
+
+		// Materialize a price on every child that has none. `variation_is_visible()` needs a stored
+		// price, so a matrix whose prices only came from a storefront filter is still invisible to
+		// WooCommerce (and listed in wp-admin as "variations without a price").
+		$priced = 0;
+		if ( $can_price ) {
+			foreach ( $unpriced_children as $cvid ) {
+				$cv = wc_get_product( (int) $cvid );
+				if ( ! $cv || ! is_object( $cv ) || ! method_exists( $cv, 'is_type' ) || ! $cv->is_type( 'variation' ) ) {
+					continue;
+				}
+				if ( '' !== trim( (string) $cv->get_regular_price( 'edit' ) ) || '' !== trim( (string) $cv->get_sale_price( 'edit' ) ) ) {
+					continue;
+				}
+				$cv->set_regular_price( $effective_parent_price );
+				$cv->save();
+				++$priced;
+			}
+		}
+		$report['priced'] = $priced;
+
+		if ( $filled + $created + $removed + $priced > 0 ) {
 			if ( function_exists( 'wc_delete_product_transients' ) ) {
 				wc_delete_product_transients( (int) $parent_id );
 			}
-		} else {
-			// Nothing could be filled or created, so nothing is removed: report what was found
+		} elseif ( array() !== $wildcard ) {
+			// Nothing could be filled or created, so nothing was removed: report what was found
 			// instead of silently destroying the merchant's children.
 			$report['reason'] = 'create_failed';
 			return $report;
@@ -7178,6 +7246,95 @@ class Webino_Dashboard_REST_Crud {
 		self::seed_child_prices_from_parent( (int) $parent_id );
 		self::sync_variable_parent( (int) $parent_id );
 		return $report;
+	}
+
+	/**
+	 * True when a variation stores attribute values under keys WooCommerce will not read back.
+	 *
+	 * WooCommerce builds its allowed key list from the parent as
+	 * `attribute_ . sanitize_title( $parent_attribute_name )` and drops every other `attribute_*`
+	 * meta. A child written as `attribute_pa_نام` (raw Persian taxonomy name) therefore reads back
+	 * with an EMPTY value — «هر رنگ‌بندی» in wp-admin — while postmeta clearly holds the colour.
+	 *
+	 * @param WC_Product $parent  Variable parent.
+	 * @param int        $variant Variation id.
+	 * @return bool
+	 */
+	private static function variation_has_mismatched_attribute_key( $parent, $variant ) {
+
+		if ( ! $parent || ! is_object( $parent ) || ! method_exists( $parent, 'get_attributes' ) ) {
+			return false;
+		}
+		$variant = (int) $variant;
+		if ( $variant <= 0 || ! function_exists( 'get_post_meta' ) ) {
+			return false;
+		}
+		// WooCommerce's own allowed list: `attribute_` . sanitize_title( parent attribute name ).
+		$expected = array();
+		foreach ( $parent->get_attributes() as $attr ) {
+			if ( ! is_a( $attr, 'WC_Product_Attribute' ) || ! $attr->get_variation() ) {
+				continue;
+			}
+			$key = self::variation_storage_meta_key( (string) $attr->get_name() );
+			if ( '' !== $key ) {
+				$expected[ $key ] = true;
+			}
+		}
+		if ( array() === $expected ) {
+			return false;
+		}
+		$meta = get_post_meta( $variant );
+		if ( ! is_array( $meta ) ) {
+			return false;
+		}
+		foreach ( array_keys( $meta ) as $meta_key ) {
+			$meta_key = (string) $meta_key;
+			if ( 0 !== strpos( $meta_key, 'attribute_' ) ) {
+				continue;
+			}
+				if ( isset( $expected[ $meta_key ] ) ) {
+				// The canonical key is present; a *blank* value there is a plain wildcard, not a
+				// key mismatch.
+				$vals = (array) $meta[ $meta_key ];
+				if ( '' === trim( (string) ( $vals[0] ?? '' ) ) ) {
+					continue;
+				}
+				continue;
+			}
+			$vals = (array) $meta[ $meta_key ];
+			if ( '' !== trim( (string) ( $vals[0] ?? '' ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The retail price WooCommerce *would* show for a parent that has no stored price.
+	 *
+	 * The WFCP module filters `woocommerce_product_get_regular_price` from the purchase price, so a
+	 * dashboard that reads the filtered value shows a price while `_regular_price` meta is empty.
+	 * Nothing was ever persisted, which is why WooCommerce's own admin listed the whole matrix as
+	 * "7 variations without a price — not shown in your store".
+	 *
+	 * @param WC_Product $product Variable parent.
+	 * @return string Decimal price, or '' when nothing can be derived.
+	 */
+	private static function computed_parent_regular_price( $product ) {
+		if ( ! $product || ! is_object( $product ) ) {
+			return '';
+		}
+		$value = 0.0;
+		if ( method_exists( $product, 'get_regular_price' ) ) {
+			$value = (float) $product->get_regular_price( 'view' );
+		}
+		if ( $value <= 0 && method_exists( $product, 'get_price' ) ) {
+			$value = (float) $product->get_price( 'view' );
+		}
+		if ( $value <= 0 ) {
+			return '';
+		}
+		return function_exists( 'wc_format_decimal' ) ? (string) wc_format_decimal( $value ) : (string) $value;
 	}
 
 	/**
@@ -7202,7 +7359,17 @@ class Webino_Dashboard_REST_Crud {
 		$regular = (string) $parent->get_regular_price( 'edit' );
 		$sale    = (string) $parent->get_sale_price( 'edit' );
 		if ( '' === trim( $regular ) && '' === trim( $sale ) ) {
-			return 0;
+			// When the WFCP module computes the retail price from a purchase price (the dashboard
+			// then shows «خرده: ۲۰٬۹۰۰٬۰۰۰»), the variable parent has NO stored price of its own —
+			// the number is derived at runtime by a filter. WooCommerce, however, only prices what
+			// is actually in `_regular_price`, so every variation stays "no price" in wp-admin and
+			// unselectable on the storefront. Materialize the computed retail here so WooCommerce
+			// has a real price to store; the stored value is never higher than the computed one.
+			$regular = self::computed_parent_regular_price( $parent );
+			$sale    = '';
+			if ( '' === trim( $regular ) ) {
+				return 0;
+			}
 		}
 		$seeded = 0;
 		foreach ( (array) $parent->get_children() as $vid ) {
@@ -7372,6 +7539,125 @@ class Webino_Dashboard_REST_Crud {
 	 * @param string     $value    Selected option value or slug.
 	 * @return string Storage key ('' when the axis cannot be stored without rewriting the parent).
 	 */
+	/**
+	 * Build the attribute map EXACTLY as WooCommerce stores and reads it.
+	 *
+	 * Two facts from WooCommerce's source drive this:
+	 *
+	 *   1. `read_variation_attributes()` writes postmeta under
+	 *      `'attribute_' . sanitize_title( $parent_attribute_name )`, so a child written under
+	 *      `attribute_pa_رنگ‌بندی` is DISCARDED on read — wp-admin then shows «هر رنگ‌بندی»
+	 *      (wildcard) although postmeta clearly holds the colour;
+	 *   2. `WC_Product_Variation::set_attributes()` strips the `attribute_` prefix before storing the
+	 *      prop, so the in-memory map is unprefixed (`pa_x => slug`) while postmeta is prefixed.
+	 *
+	 * The result is `{ attribute_pa_x: slug }` — the same shape the product's own REST payload uses —
+	 * which `persist_variation_storage_attributes()` writes verbatim.
+	 *
+	 * @param WC_Product          $parent Variable parent.
+	 * @param array<string,mixed> $combo  Axis name => label/slug.
+	 * @param bool                $allow_write Create missing terms while resolving.
+	 * @return array<string,string>
+	 */
+	private static function build_wc_variation_attributes( $parent, $combo, $allow_write = false ) {
+		$out = array();
+		if ( ! $parent || ! is_object( $parent ) || ! method_exists( $parent, 'get_attributes' ) || ! is_array( $combo ) ) {
+			return $out;
+		}
+		foreach ( $combo as $name => $value ) {
+			$value = (string) $value;
+			if ( '' === $value ) {
+				continue;
+			}
+			$attr = self::find_parent_attribute_for_axis( $parent, (string) $name );
+			if ( ! $attr ) {
+				continue;
+			}
+			$attr_name = (string) $attr->get_name();
+			$meta_key  = self::variation_storage_meta_key( $attr_name );
+			if ( '' === $meta_key ) {
+				continue;
+			}
+			if ( $attr->is_taxonomy() && taxonomy_exists( $attr_name ) ) {
+				self::register_global_attribute_taxonomy_if_needed( $attr_name, $attr_name );
+				$slug = self::ensure_term_slug( $attr_name, $value, $allow_write );
+				if ( '' === $slug ) {
+					continue;
+				}
+				$out[ $meta_key ] = $slug;
+				continue;
+			}
+			$out[ $meta_key ] = $value;
+		}
+		return $out;
+	}
+
+	/**
+	 * Resolve a parent attribute object from any axis spelling (name, label, term slug, urldecoded).
+	 *
+	 * @param WC_Product $parent Variable parent.
+	 * @param string     $axis   Axis spelling.
+	 * @return WC_Product_Attribute|null
+	 */
+	private static function find_parent_attribute_for_axis( $parent, $axis ) {
+		if ( ! $parent || ! is_object( $parent ) || ! method_exists( $parent, 'get_attributes' ) ) {
+			return null;
+		}
+		$axis = (string) $axis;
+		if ( '' === $axis ) {
+			return null;
+		}
+		$want_san = sanitize_title( $axis );
+		foreach ( $parent->get_attributes() as $candidate ) {
+			if ( ! is_a( $candidate, 'WC_Product_Attribute' ) || ! $candidate->get_variation() ) {
+				continue;
+			}
+			$name = (string) $candidate->get_name();
+			if ( $name === $axis ) {
+				return $candidate;
+			}
+			$label = function_exists( 'wc_attribute_label' ) ? wc_attribute_label( $name, $parent ) : $name;
+			$label = is_string( $label ) ? $label : $name;
+			if ( $label === $axis || rawurldecode( $label ) === $axis ) {
+				return $candidate;
+			}
+			$san_name = sanitize_title( $name );
+			if ( '' !== $want_san && ( $san_name === $want_san || sanitize_title( rawurldecode( $name ) ) === $want_san ) ) {
+				return $candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Normalize a stored/in-memory variation attribute map to `{ attribute_key: value }`.
+	 *
+	 * WC's in-memory prop is unprefixed (`pa_x`), postmeta is prefixed (`attribute_pa_x`). Both
+	 * resolve to the same canonical key so comparisons are apples to apples.
+	 *
+	 * @param array<string,mixed> $attrs Variation attributes, either shape.
+	 * @return array<string,string>
+	 */
+	private static function canonical_variation_attributes( $attrs ) {
+		$out = array();
+		if ( ! is_array( $attrs ) ) {
+			return $out;
+		}
+		foreach ( $attrs as $key => $value ) {
+			$key   = (string) $key;
+			$value = (string) $value;
+			if ( '' === trim( $value ) ) {
+				continue;
+			}
+			$key = self::variation_storage_meta_key( $key );
+			if ( '' === $key ) {
+				continue;
+			}
+			$out[ $key ] = $value;
+		}
+		return $out;
+	}
+
 	private static function variation_write_storage_key( $parent, $axis_key, $value ) {
 		$axis_key = (string) $axis_key;
 		$value    = (string) $value;
@@ -7490,6 +7776,12 @@ class Webino_Dashboard_REST_Crud {
 		if ( ! $parent || ! $parent->is_type( 'variable' ) || ! is_array( $combo ) ) {
 			return array();
 		}
+		if ( $allow_write ) {
+			// One write path only: the canonical builder stores `attribute_<sanitized name>` => term
+			// SLUG. The old code returned the axis key and then wrote the raw Persian label as the
+			// value, which WooCommerce can never match against a term slug.
+			return self::build_wc_variation_attributes( $parent, $combo, true );
+		}
 		$axes = $parent->get_variation_attributes();
 		if ( ! is_array( $axes ) || array() === $axes ) {
 			return array();
@@ -7533,16 +7825,45 @@ class Webino_Dashboard_REST_Crud {
 	/**
 	 * Post meta key WooCommerce uses when matching variation attributes.
 	 *
-	 * @param string $taxonomy pa_* taxonomy name.
+	 * WooCommerce is stricter than it looks: `wc_get_product_variation_attributes()` builds the
+	 * allowed key list from the PARENT's attributes as
+	 * `'attribute_' . sanitize_title( $attribute_name )`, and it *discards* any child meta whose
+	 * key is not in that list — the variation then reads as «هر رنگ‌بندی» (wildcard) even though the
+	 * child DOES store a value under a near-miss key like `attribute_pa_نام`. Mirroring the
+	 * sanitize_title() step here is what keeps the stored key and WooCommerce's expectation equal.
+	 *
+	 * @param string $attribute_name Attribute name as declared on the parent (pa_* or custom).
 	 * @return string
 	 */
-	private static function variation_storage_meta_key( $taxonomy ) {
-		$taxonomy = (string) $taxonomy;
-		if ( 0 === strpos( $taxonomy, 'pa_' ) ) {
-			return 'attribute_' . $taxonomy;
+	private static function variation_storage_meta_key( $attribute_name ) {
+		$attribute_name = (string) $attribute_name;
+		if ( '' === $attribute_name ) {
+			return '';
 		}
-		$san = sanitize_title( $taxonomy );
-		return '' === $san ? '' : 'attribute_' . $san;
+		// Idempotent: accept both the parent's attribute name (`pa_x`) and an already-built meta
+		// key (`attribute_pa_x`). Without this, normalizing a stored map produced
+		// `attribute_attribute_pa_x` and every comparison silently failed.
+		if ( 0 === strpos( $attribute_name, 'attribute_' ) ) {
+			$attribute_name = substr( $attribute_name, 10 );
+		}
+		$san = sanitize_title( $attribute_name );
+		if ( '' === $san ) {
+			return '';
+		}
+		if ( '' === $san ) {
+			return '';
+		}
+		return 'attribute_' . $san;
+	}
+
+	/**
+	 * The key a variation attribute map is stored under, computed the way WooCommerce reads it.
+	 *
+	 * @param string $attribute_name Attribute name as declared on the parent.
+	 * @return string
+	 */
+	private static function wc_variation_attribute_key( $attribute_name ) {
+		return self::variation_storage_meta_key( $attribute_name );
 	}
 
 	/**

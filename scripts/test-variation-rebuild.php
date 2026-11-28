@@ -62,7 +62,17 @@ function wc_format_decimal( $v, $dp = false ) {
 }
 function get_post_status( $id ) { return $GLOBALS['vr_status'][ (int) $id ] ?? 'publish'; }
 function get_post_meta( $id, $key = '', $single = false ) {
-	return $GLOBALS['vr_meta'][ (int) $id ][ (string) $key ] ?? '';
+	$all = $GLOBALS['vr_meta'][ (int) $id ] ?? array();
+	// WordPress returns the whole array-of-arrays when no key is given — WooCommerce relies on that
+	// (wc_get_product_variation_attributes() iterates every meta key).
+	if ( '' === $key || null === $key ) {
+		$wrapped = array();
+		foreach ( $all as $k => $v ) {
+			$wrapped[ $k ] = array( $v );
+		}
+		return $wrapped;
+	}
+	return $all[ (string) $key ] ?? '';
 }
 function update_post_meta( $id, $key, $value ) {
 	$GLOBALS['vr_meta'][ (int) $id ][ (string) $key ] = $value;
@@ -276,8 +286,61 @@ class WC_Product {
 
 class WC_Product_Variation extends WC_Product {
 	public function __construct() { $this->props['type'] = 'variation'; }
-	public function get_attributes() { return $this->props['attributes'] ?? array(); }
-	public function set_attributes( $a ) { $this->props['attributes'] = (array) $a; }
+	/**
+	 * Verbatim WC_Product_Variation::set_attributes(): an `attribute_` prefix is stripped, so the
+	 * in-memory prop is `pa_x => slug` while postmeta is `attribute_pa_x => slug`.
+	 */
+	public function set_attributes( $raw ) {
+		$attributes = array();
+		foreach ( (array) $raw as $key => $value ) {
+			$key = (string) $key;
+			if ( 0 === strpos( $key, 'attribute_' ) ) {
+				$key = substr( $key, 10 );
+			}
+			$attributes[ $key ] = $value;
+		}
+		$this->props['attributes'] = $attributes;
+	}
+
+	/**
+	 * WooCommerce reads the map back from postmeta through wc_get_product_variation_attributes(),
+	 * which drops every key that is not `attribute_ . sanitize_title( parent attribute name )`.
+	 * Reproducing that here is the whole point: a child stored under a raw key reads back blank,
+	 * exactly like in wp-admin. The returned map is PREFIXED, like WooCommerce's.
+	 */
+	public function get_attributes() {
+		$own = $this->props['attributes'] ?? null;
+		if ( is_array( $own ) && array() !== $own ) {
+			$prefixed = array();
+			foreach ( $own as $key => $value ) {
+				$key = (string) $key;
+				$prefixed[ 0 === strpos( $key, 'attribute_' ) ? $key : 'attribute_' . $key ] = $value;
+			}
+			return $prefixed;
+		}
+		$id = $this->get_id();
+		if ( $id <= 0 || ! isset( $GLOBALS['vr_meta'][ $id ] ) ) {
+			return array();
+		}
+		$parent = $GLOBALS['vr_products'][ $this->get_parent_id() ] ?? null;
+		$allowed = array();
+		if ( $parent && method_exists( $parent, 'get_attributes' ) ) {
+			foreach ( $parent->get_attributes() as $name => $attr ) {
+				$allowed[] = 'attribute_' . sanitize_title( (string) $name );
+			}
+		}
+		$out = array();
+		foreach ( array_keys( $GLOBALS['vr_meta'][ $id ] ) as $key ) {
+			if ( 0 !== strpos( (string) $key, 'attribute_' ) ) {
+				continue;
+			}
+			if ( array() !== $allowed && ! in_array( $key, $allowed, true ) ) {
+				continue; // WooCommerce discards it — «هر رنگ‌بندی» in wp-admin.
+			}
+			$out[ $key ] = (string) $GLOBALS['vr_meta'][ $id ][ $key ];
+		}
+		return $out;
+	}
 	public function get_image_id() { return (int) ( $this->props['image_id'] ?? 0 ); }
 	public function get_gallery_image_ids() { return $this->props['gallery'] ?? array(); }
 	public function delete( $force = false ) {
@@ -343,6 +406,7 @@ require_once $root . '/includes/class-webino-dashboard-rest-crud.php';
 $ref     = new ReflectionClass( 'Webino_Dashboard_REST_Crud' );
 $rebuild = $ref->getMethod( 'rebuild_variable_variation_matrix' );
 $slugmap = $ref->getMethod( 'prime_variation_attribute_slug_map' );
+$seed    = $ref->getMethod( 'seed_child_prices_from_parent' );
 
 function vr_reset() {
 	$GLOBALS['vr_products']        = array();
@@ -441,12 +505,12 @@ $after = array_values( $GLOBALS['vr_products'][8129]->get_children() );
 vr_assert( 3 === count( $after ), 'the parent now has exactly three children' );
 foreach ( $after as $vid ) {
 	$stored = $GLOBALS['vr_products'][ $vid ]->get_attributes();
-	vr_assert( isset( $stored['pa_rangebandi'] ) && '' !== $stored['pa_rangebandi'], "child {$vid} stores a real colour value" );
+	vr_assert( '' !== (string) ( $stored['attribute_pa_rangebandi'] ?? '' ), "child {$vid} stores a real colour value" );
 	vr_assert( '' !== (string) get_post_meta( $vid, '_price', true ), "child {$vid} carries a price, so WooCommerce will show it" );
 	vr_assert( true === $GLOBALS['vr_products'][ $vid ]->variation_is_visible(), "child {$vid} is selectable on the storefront" );
 	vr_assert( 4000 + $vid === $GLOBALS['vr_products'][ $vid ]->get_image_id(), "child {$vid} kept the image the merchant already set" );
 }
-$colours = array_map( static fn( $vid ) => $GLOBALS['vr_products'][ $vid ]->get_attributes()['pa_rangebandi'], $after );
+$colours = array_map( static fn( $vid ) => $GLOBALS['vr_products'][ $vid ]->get_attributes()['attribute_pa_rangebandi'], $after );
 sort( $colours );
 vr_assert( array( 'color-1', 'color-2', 'color-3' ) === $colours, 'the three children hold exactly the parent\'s three colour slugs' );
 
@@ -470,7 +534,7 @@ $keep = $rebuild->invoke( null, 9100, false );
 vr_assert( 1 === $keep['filled'], 'the priced blank child is filled with a real colour' );
 vr_assert( 0 === $keep['deleted'], 'it is not deleted — it carries the merchant\'s price' );
 vr_assert( '99000' === (string) $GLOBALS['vr_products'][9101]->get_regular_price( 'edit' ), 'its price survives the rebuild' );
-vr_assert( '' !== (string) ( $GLOBALS['vr_products'][9101]->get_attributes()['pa_rangebandi'] ?? '' ), 'it now matches a colour the shopper can pick' );
+vr_assert( '' !== (string) ( $GLOBALS['vr_products'][9101]->get_attributes()['attribute_pa_rangebandi'] ?? '' ), 'it now matches a colour the shopper can pick' );
 
 // 6) A simple product is refused with a reason instead of being mangled.
 vr_reset();
@@ -545,7 +609,7 @@ vr_assert( 5151 === $GLOBALS['vr_products'][9802]->get_image_id(), 'the blank ch
 $real = 0;
 foreach ( $kids as $kid ) {
 	$atts = $GLOBALS['vr_products'][ $kid ]->get_attributes();
-	if ( isset( $atts['pa_rangebandi'] ) && '' !== $atts['pa_rangebandi'] ) {
+	if ( isset( $atts['attribute_pa_rangebandi'] ) && '' !== $atts['attribute_pa_rangebandi'] ) {
 		++$real;
 	}
 }
@@ -561,6 +625,108 @@ vr_reset();
 $partial = vr_parent( 9900, array( 'مشکی', 'سفید' ) );
 vr_child( $partial, 9901, array( 'pa_rangebandi' => 'color-1' ), '80000' )->save();
 vr_assert( 0 === $ref->getMethod( 'repair_wildcard_children_on_save' )->invoke( null, $partial ), 'a healthy partial matrix is left alone' );
+
+// 14) The exact live shape: every child DOES store its colour, but under the raw taxonomy key
+//     `attribute_pa_رنگ‌بندی` instead of WooCommerce's `attribute_pa_<sanitize_title()>`. wp-admin
+//     drops unknown keys, so all seven rows render as «هر رنگ‌بندی» while postmeta looks populated —
+//     which is why the dashboard said "everything is healthy, nothing to rebuild".
+vr_reset();
+$live = vr_parent( 8129, array( 'زرشکی', 'سرمه‌ای', 'سفید', 'طلایی', 'قرمز', 'صورتی', 'نارنجی' ) );
+$raw_key = 'attribute_pa_رنگ‌بندی';
+$raw_slugs = array( 'zereshki', 'sormei', 'sefid', 'talaei', 'ghermez', 'soorati', 'narenji' );
+$live_ids  = array( 8296, 8297, 8298, 8299, 8300, 8301, 8302 );
+foreach ( $live_ids as $i => $vid ) {
+	$child = vr_child( $live, $vid, array( $raw_key => $raw_slugs[ $i ] ), '20900000' );
+	$child->save();
+	// save() writes the sanitized key; put the value only under the raw key, like the live site.
+	unset( $GLOBALS['vr_meta'][ $vid ]['attribute_pa_rangebandi'] );
+	$GLOBALS['vr_meta'][ $vid ][ $raw_key ] = $raw_slugs[ $i ];
+	$GLOBALS['vr_products'][ $vid ]->set_prop( 'attributes', array() );
+}
+vr_assert( array() === $GLOBALS['vr_products'][8296]->get_attributes() || '' === (string) reset( $GLOBALS['vr_products'][8296]->get_attributes() ), 'WooCommerce reads the child as blank although postmeta holds a colour' );
+vr_assert( $raw_slugs[0] === (string) get_post_meta( 8296, $raw_key, true ), 'the colour really is in postmeta, under the unreadable key' );
+
+$live_dry = $rebuild->invoke( null, 8129, true );
+vr_assert( 7 === count( $live_dry['blank'] ), 'the diagnosis names all seven children as blank' );
+vr_assert( 7 === count( $live_dry['mismatched'] ), 'the diagnosis names the attribute key mismatch' );
+
+// 15) The rebuild rewrites each child under the key WooCommerce reads, and the colours survive.
+$live_done = $rebuild->invoke( null, 8129, false );
+vr_assert( 0 === $live_done['deleted'], 'no child is deleted — each one already carries a price and a colour' );
+$live_kids = array_values( $GLOBALS['vr_products'][8129]->get_children() );
+vr_assert( 7 === count( $live_kids ), 'all seven children are still there' );
+$seen = array();
+foreach ( $live_kids as $vid ) {
+	$read = $GLOBALS['vr_products'][ $vid ]->get_attributes();
+	$val  = (string) ( $read['attribute_pa_rangebandi'] ?? '' );
+	vr_assert( '' !== $val, "child {$vid} now reads back a real colour" );
+	$seen[] = $val;
+	vr_assert( '' === (string) $GLOBALS['vr_products'][ $vid ]->get_regular_price( 'edit' ) || '20900000' === (string) $GLOBALS['vr_products'][ $vid ]->get_regular_price( 'edit' ), "child {$vid} kept its price" );
+}
+vr_assert( 7 === count( array_unique( $seen ) ), 'the seven colours are distinct after the repair' );
+
+// 16) A second rebuild is a no-op: the matrix really is healthy now.
+$live_again = $rebuild->invoke( null, 8129, false );
+vr_assert( 'nothing_to_rebuild' === $live_again['reason'], 'after the repair the matrix reports nothing to rebuild' );
+
+// 17) The visibility report agrees — the key mismatch is named, not hidden.
+vr_reset();
+$diagp = vr_parent( 8100, array( 'مشکی', 'سفید' ) );
+$dc = vr_child( $diagp, 8101, array(), '1000' );
+$dc->save();
+unset( $GLOBALS['vr_meta'][8101]['attribute_pa_rangebandi'] );
+$GLOBALS['vr_meta'][8101][ $raw_key ] = 'mashki';
+$vis2 = $ref->getMethod( 'repair_variable_variation_visibility' )->invoke( null, 8100, true, false );
+$item2 = $vis2['items'][0] ?? array();
+vr_assert( in_array( 'attribute_key_mismatch', $item2['problems'] ?? array(), true ), 'the visibility report names the attribute key mismatch' );
+
+// 18) WFCP scenario: the parent has NO stored price; the retail price only exists as a runtime
+//     filter (that is why the dashboard shows «خرده: ۲۰٬۹۰۰٬۰۰۰» while WooCommerce says "no price").
+//     The rebuild must materialize a real price on every child so WooCommerce can see them.
+vr_reset();
+$wfcp = vr_parent( 7000, array( 'مشکی', 'سفید' ), '' );
+$wfcp->set_price( '20900000' ); // the filtered retail value, never persisted to _regular_price
+$c1 = vr_child( $wfcp, 7001, array( 'attribute_pa_rangebandi' => 'color-1' ) );
+$c2 = vr_child( $wfcp, 7002, array( 'attribute_pa_rangebandi' => 'color-2' ) );
+vr_assert( '' === (string) $wfcp->get_regular_price( 'edit' ), 'the parent has no stored price (WFCP computes it)' );
+vr_assert( false === $GLOBALS['vr_products'][7001]->variation_is_visible(), 'the child is invisible to WooCommerce before the rebuild' );
+
+$wfcp_done = $rebuild->invoke( null, 7000, false );
+vr_assert( 2 === $wfcp_done['priced'], 'the rebuild materializes a price on both children' );
+foreach ( array( 7001, 7002 ) as $vid ) {
+	vr_assert( '20900000' === (string) $GLOBALS['vr_products'][ $vid ]->get_regular_price( 'edit' ), "child {$vid} now stores the computed retail price" );
+	vr_assert( '20900000' === (string) get_post_meta( $vid, '_price', true ), "child {$vid} carries a real _price, so wp-admin stops listing it as unpriced" );
+	vr_assert( true === $GLOBALS['vr_products'][ $vid ]->variation_is_visible(), "child {$vid} is selectable on the storefront" );
+}
+
+// 19) It is a one-off: running it again changes nothing.
+$wfcp_again = $rebuild->invoke( null, 7000, false );
+vr_assert( 0 === (int) ( $wfcp_again['priced'] ?? 0 ), 'a second run prices nothing (already priced)' );
+
+// 20) The direct seeder does the same when the whole matrix is unpriced but the parent is WFCP-priced.
+vr_reset();
+$wfcp2 = vr_parent( 7100, array( 'قرمز' ), '' );
+$wfcp2->set_price( '5000000' );
+vr_child( $wfcp2, 7101, array( 'attribute_pa_rangebandi' => 'color-1' ) );
+vr_assert( 1 === $seed->invoke( null, 7100 ), 'the seeder fills a child from the computed retail price' );
+vr_assert( '5000000' === (string) get_post_meta( 7101, '_price', true ), 'the seeded child gets a stored _price' );
+
+// 21) Round trip through the editor's save path: what the UI sends must land under the key
+//     WooCommerce reads, with the term SLUG (not the Persian label) as the value.
+vr_reset();
+$rt = vr_parent( 8100, array( 'زرشکی', 'سرمه‌ای' ) );
+$rt_child = vr_child( $rt, 8101, array(), '' );
+$req = new WP_REST_Request();
+$req->set_param( 'attributes', array( 'pa_rangebandi' => 'زرشکی' ) );
+$req->set_param( 'regular_price', '20900000' );
+$ref->getMethod( 'apply_variation_request' )->invoke( null, $rt_child, $req );
+$rt_child->save();
+$rt_read = $GLOBALS['vr_products'][8101]->get_attributes();
+vr_assert( 'color-1' === (string) ( $rt_read['attribute_pa_rangebandi'] ?? '' ), 'the saved colour is a slug under the key WooCommerce reads' );
+vr_assert( '20900000' === (string) get_post_meta( 8101, '_price', true ), 'the saved price is stored, so the child is sellable' );
+vr_assert( true === $GLOBALS['vr_products'][8101]->variation_is_visible(), 'WooCommerce sees the saved variation' );
+$rt_dry = $rebuild->invoke( null, 8100, true );
+vr_assert( array() === $rt_dry['blank'] && array() === $rt_dry['mismatched'], 'the saved variation is reported healthy (only the second colour is still missing)' );
 
 echo $GLOBALS['vr_fail'] > 0 ? "FAILED ({$GLOBALS['vr_fail']})\n" : "PASSED\n";
 exit( $GLOBALS['vr_fail'] > 0 ? 1 : 0 );

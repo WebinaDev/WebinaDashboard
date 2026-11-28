@@ -595,7 +595,14 @@ export function ProductVariationsPanel({
   // every row), no price repair can help: the matrix has to be rebuilt from the parent's axes.
   const rebuildMatrix = useMutation({
     mutationFn: () =>
-      apiFetch<{ deleted: number; created: number; filled?: number; total: number; reason?: string }>(
+      apiFetch<{
+        deleted: number
+        created: number
+        filled?: number
+        priced?: number
+        total: number
+        reason?: string
+      }>(
         `shop/products/${productId}/variations/rebuild-matrix`,
         {
           method: 'POST',
@@ -606,7 +613,7 @@ export function ProductVariationsPanel({
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['product-variations', productId] })
       void qc.invalidateQueries({ queryKey: ['product', productId] })
-      if (res.reason && !res.created && !res.filled) {
+      if (res.reason && !res.created && !res.filled && !res.priced) {
         toast.warning(t(`products.editor.rebuildMatrixReason.${res.reason}`, { defaultValue: res.reason }))
         return
       }
@@ -614,6 +621,7 @@ export function ProductVariationsPanel({
         t('products.editor.rebuildMatrixDone', {
           filled: res.filled ?? 0,
           created: res.created ?? 0,
+          priced: res.priced ?? 0,
           deleted: res.deleted ?? 0,
         }),
       )

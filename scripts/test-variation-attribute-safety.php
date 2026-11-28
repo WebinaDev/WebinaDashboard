@@ -216,7 +216,9 @@ wd_assert( array( 'pa_color' => 'red' ) === $partial, 'partial maps keep the axe
 
 // 3) write mode may create a missing term (explicit save with a new value).
 $write = $build->invoke( null, $parent, array( 'pa_color' => 'green', 'اندازه' => 'M' ), true );
-wd_assert( 'green' === ( $write['pa_color'] ?? '' ) && count( $GLOBALS['wd_inserts'] ) > $before, 'explicit write may create the term' );
+// Write mode must produce WooCommerce's own key (`attribute_ . sanitize_title( name )`) — a bare
+// `pa_color` key is what wp-admin reads as an EMPTY value and renders as «هر رنگ‌بندی».
+wd_assert( 'green' === ( $write['attribute_pa_color'] ?? '' ) && count( $GLOBALS['wd_inserts'] ) > $before, 'explicit write may create the term under the key WooCommerce reads' );
 
 // 4) the parent migration is read-only unless the caller asks for it.
 $migrate  = $ref->getMethod( 'migrate_parent_variation_attributes_to_global' );
@@ -258,8 +260,14 @@ wd_assert( 'pa_color' === $taxonomy_key, 'a taxonomy parent axis is written as p
 $storage_ref = $ref->getMethod( 'build_variation_storage_attributes' );
 
 $writable = $storage_ref->invoke( null, $parent, array( 'pa_color' => 'red', 'اندازه' => 'M' ), true );
-wd_assert( 'red' === ( $writable['pa_color'] ?? null ), 'the taxonomy axis keeps its slug on write' );
-wd_assert( 'M' === ( $writable['اندازه'] ?? null ), 'the custom axis keeps its raw value on write' );
+wd_assert( 'red' === ( $writable['attribute_pa_color'] ?? null ), 'the taxonomy axis keeps its slug, under WooCommerce\'s key' );
+$custom_written = '';
+foreach ( $writable as $k => $val ) {
+	if ( 'M' === $val && 'attribute_pa_color' !== $k ) {
+		$custom_written = (string) $k;
+	}
+}
+wd_assert( '' !== $custom_written && 0 === strpos( $custom_written, 'attribute_' ), 'the custom axis keeps its raw value under an attribute_ key' );
 wd_assert( ! isset( $writable['pa_اندازه'] ), 'no phantom pa_ key is produced for a custom axis' );
 
 // A repair pass must be able to re-link a variation that was stored under the wrong key.
