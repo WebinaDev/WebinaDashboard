@@ -106,7 +106,7 @@ export default function PagesListPage() {
       { id: 'draft', label: t('pages.stats.draft'), value: stats.draft },
       { id: 'pending', label: t('pages.stats.pending'), value: stats.pending },
     ]
-  }, [stats, t, i18n.language])
+  }, [stats, t])
 
   const visibleColumnCount = useMemo(() => {
     let count = Object.values(columns).filter(Boolean).length

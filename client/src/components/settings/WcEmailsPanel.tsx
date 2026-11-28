@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Mail } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -43,12 +43,16 @@ export function WcEmailsPanel() {
   const emails = q.data?.emails ?? []
   const active = emails.find((e) => e.id === activeId) ?? emails[0]
 
+  // See PaymentGatewaysPanel: the effect event reads the newest email template while the
+  // effect itself only re-runs when the selection or the server data actually changes.
+  const hydrateActive = useEffectEvent(() => {
+    if (!active) return
+    setActiveId(active.id)
+    setDraft({ ...active.settings })
+    setEnabled(active.enabled)
+  })
   useEffect(() => {
-    if (active) {
-      setActiveId(active.id)
-      setDraft({ ...active.settings })
-      setEnabled(active.enabled)
-    }
+    hydrateActive()
   }, [active?.id, q.data])
 
   useEffect(() => {

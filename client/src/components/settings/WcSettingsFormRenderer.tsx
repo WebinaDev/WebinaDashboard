@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { WcSettingsField, WcSettingsResponse } from '@/components/settings/wc-settings-types'
+import type { WcSettingsField } from '@/components/settings/wc-settings-types'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -172,13 +172,3 @@ export function WcSettingsFormRenderer({ fields, values, onChange, disabled }: W
     </div>
   )
 }
-
-export function wcValuesToPayload(values: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(values)) {
-    out[k] = typeof v === 'boolean' ? v : v
-  }
-  return out
-}
-
-export type { WcSettingsResponse }

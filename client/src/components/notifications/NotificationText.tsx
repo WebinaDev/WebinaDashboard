@@ -51,7 +51,8 @@ export function NotificationText({ text, locale, className }: NotificationTextPr
 
   const parts: ReactNode[] = []
   let last = 0
-  let key = 0
+  // Each push takes the next index, so the slot the element will occupy is already a unique,
+  // render-stable key — no separate counter to keep in sync.
   const re = new RegExp(MONEY_CHUNK.source, MONEY_CHUNK.flags)
   let m: RegExpExecArray | null
   while ((m = re.exec(normalized)) !== null) {
@@ -62,21 +63,21 @@ export function NotificationText({ text, locale, className }: NotificationTextPr
     }
     if (m.index > last) {
       parts.push(
-        <span key={`t-${key++}`}>{localizeDigits(normalized.slice(last, m.index), locale)}</span>,
+        <span key={`t-${parts.length}`}>{localizeDigits(normalized.slice(last, m.index), locale)}</span>,
       )
     }
     // Keep «مبلغ: » label as plain text when present.
     const labelMatch = full.match(/^مبلغ\s*:\s*/u)
     if (labelMatch) {
-      parts.push(<span key={`t-${key++}`}>{labelMatch[0]}</span>)
+      parts.push(<span key={`l-${parts.length}`}>{labelMatch[0]}</span>)
     }
     parts.push(
-      <MoneyDisplay key={`m-${key++}`} amount={amount} locale={locale} className="mx-0.5" />,
+      <MoneyDisplay key={`m-${parts.length}`} amount={amount} locale={locale} className="mx-0.5" />,
     )
     last = m.index + full.length
   }
   if (last < normalized.length) {
-    parts.push(<span key={`t-${key++}`}>{localizeDigits(normalized.slice(last), locale)}</span>)
+    parts.push(<span key={`t-${parts.length}`}>{localizeDigits(normalized.slice(last), locale)}</span>)
   }
 
   return (

@@ -39,18 +39,18 @@ export default function NotificationsHubPage() {
   const caps = normalizeCapabilities(bq.data?.capabilities ?? window.webinoDashboard?.bootstrap?.capabilities)
   const isStaff = caps.includes('manage_woocommerce') || caps.includes('manage_options')
   const legacyTab = params.get('tab')
-
-  if (legacyTab && (LEGACY_TABS as readonly string[]).includes(legacyTab)) {
-    const next = new URLSearchParams(params)
-    next.delete('tab')
-    const qs = next.toString()
-    return (
-      <Navigate
-        to={`/settings/site/notifications?tab=${legacyTab}${qs ? `&${qs}` : ''}`}
-        replace
-      />
-    )
-  }
+  // Legacy ?tab= URLs (old bookmarks, notification e-mails) redirect into the settings hub.
+  // Computed here, BEFORE any further hook, so the hooks below keep a stable call order —
+  // returning early between them made useQuery/useMutation conditional.
+  const legacyRedirect =
+    legacyTab && (LEGACY_TABS as readonly string[]).includes(legacyTab)
+      ? (() => {
+          const next = new URLSearchParams(params)
+          next.delete('tab')
+          const qs = next.toString()
+          return `/settings/site/notifications?tab=${legacyTab}${qs ? `&${qs}` : ''}`
+        })()
+      : null
 
   const page = Math.max(1, Number(params.get('page') || 1) || 1)
   const perPage = 15
@@ -61,6 +61,8 @@ export default function NotificationsHubPage() {
       apiFetch<{ items: NotificationRow[]; total: number; unread: number; page: number; per_page: number }>(
         `account/notifications?page=${page}&per_page=${perPage}`,
       ),
+    // Nothing to fetch when we are about to bounce to the settings hub.
+    enabled: !legacyRedirect,
   })
   useQueryErrorToast(q)
 
@@ -78,6 +80,10 @@ export default function NotificationsHubPage() {
     },
     onError: (e: Error) => toastApiError(t, e),
   })
+
+  if (legacyRedirect) {
+    return <Navigate to={legacyRedirect} replace />
+  }
 
   const items = q.data?.items ?? []
   const total = q.data?.total ?? 0

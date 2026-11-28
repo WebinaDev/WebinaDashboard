@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -20,59 +20,14 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ScrollTable } from '@/components/ScrollTable'
+import {
+  useNotifySettingsQuery,
+  type NotifySettings,
+  type SiteEventRow,
+} from '@/components/notifications/notify-settings-query'
 import { useQueryErrorToast } from '@/hooks/useQueryErrorToast'
 import { apiFetch } from '@/lib/api'
 import { toastApiError } from '@/lib/apiError'
-
-export type NotifyEventCatalogItem = { key: string; label: string; group?: string }
-export type NotifyVariable = { token: string; label: string }
-
-export type SiteEventRow = {
-  customer?: boolean
-  admin?: boolean
-  title_customer?: string
-  body_customer?: string
-  title_admin?: string
-  body_admin?: string
-}
-
-export type OtpSettings = {
-  login_enabled?: boolean
-  register_enabled?: boolean
-  length?: number
-  expiry_minutes?: number
-  max_attempts?: number
-  site_notice?: boolean
-  channels?: {
-    sms?: boolean
-    email?: boolean
-    bale?: boolean
-    telegram?: boolean
-  }
-  templates?: {
-    login?: string
-    register?: string
-  }
-}
-
-export type NotifySettings = {
-  site: { enabled?: boolean; events?: Record<string, SiteEventRow> }
-  email: {
-    enabled?: boolean
-    smtp?: Record<string, unknown>
-    events?: Record<string, Record<string, unknown>>
-  }
-  otp?: OtpSettings
-  event_catalog?: NotifyEventCatalogItem[]
-  variables?: NotifyVariable[]
-}
-
-export function useNotifySettingsQuery() {
-  return useQuery({
-    queryKey: ['notifications', 'settings'],
-    queryFn: () => apiFetch<NotifySettings>('notifications/settings'),
-  })
-}
 
 export function SiteNotificationsPanel() {
   const { t } = useTranslation()

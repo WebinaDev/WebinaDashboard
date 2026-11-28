@@ -15,6 +15,7 @@ import { useQueryErrorToast } from '@/hooks/useQueryErrorToast'
 import { apiFetch } from '@/lib/api'
 import { toastApiError } from '@/lib/apiError'
 import { formatDisplayDateTime } from '@/lib/date'
+import { ticketStatusLabel } from '@/pages/account/ticket-labels'
 
 export type SupportTicket = {
   id: number
@@ -30,10 +31,6 @@ export type SupportTicket = {
 type TicketsPayload = { items: SupportTicket[]; total: number; page: number }
 
 const STATUSES = ['open', 'answered', 'pending', 'closed'] as const
-
-export function ticketStatusLabel(t: (k: string) => string, status: string) {
-  return t(`account.ticketStatus.${status}`)
-}
 
 export default function AccountTicketsPage() {
   const { t, i18n } = useTranslation()

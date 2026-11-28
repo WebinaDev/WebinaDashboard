@@ -58,7 +58,7 @@ export function AiGenerateButton({
   const [job, setJob] = useState<AiJobRow | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const finishSuccess = (_res: AiJobRow) => {
+  const finishSuccess = () => {
     toast.success(t('aiContent.generateDone'))
     void qc.invalidateQueries({ queryKey: ['ai-content'] })
     if (type === 'product' && id) {
@@ -132,7 +132,7 @@ export function AiGenerateButton({
         toast.message(t('aiContent.generateStillRunning'))
         return
       }
-      finishSuccess(res)
+      finishSuccess()
     },
     onError: (e: Error) => {
       setBusy(false)

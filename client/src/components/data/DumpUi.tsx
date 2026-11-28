@@ -1,26 +1,8 @@
 import type { ReactNode } from 'react'
 
+import { STATUS_TONE_CLASS, type StatusBadgeTone, statusToneFromJob } from '@/components/data/dump-status'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
-
-export type StatusBadgeTone = 'default' | 'success' | 'warning' | 'destructive' | 'secondary'
-
-const TONE_CLASS: Record<StatusBadgeTone, string> = {
-  default: '',
-  success: 'border-transparent bg-emerald-600 text-white dark:bg-emerald-500',
-  warning: 'border-transparent bg-amber-500 text-white',
-  destructive: '',
-  secondary: '',
-}
-
-export function statusToneFromJob(status: unknown): StatusBadgeTone {
-  const s = String(status ?? '').toLowerCase()
-  if (s === 'done' || s === 'completed' || s === 'success' || s === 'ok') return 'success'
-  if (s === 'failed' || s === 'error' || s === 'cancelled' || s === 'canceled') return 'destructive'
-  if (s === 'running' || s === 'processing') return 'warning'
-  if (s === 'pending' || s === 'queued') return 'secondary'
-  return 'default'
-}
 
 export function StatusBadge({
   status,
@@ -36,7 +18,7 @@ export function StatusBadge({
   return (
     <Badge
       variant={resolved === 'destructive' ? 'destructive' : resolved === 'secondary' ? 'secondary' : 'outline'}
-      className={cn(TONE_CLASS[resolved], className)}
+      className={cn(STATUS_TONE_CLASS[resolved], className)}
     >
       {label}
     </Badge>

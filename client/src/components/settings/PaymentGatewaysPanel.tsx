@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,12 +36,16 @@ export function PaymentGatewaysPanel({ excludeIds = [] }: { excludeIds?: string[
   const gateways = (q.data?.gateways ?? []).filter((g) => !excludeIds.includes(g.id))
   const active = gateways.find((g) => g.id === activeId) ?? gateways[0]
 
+  // Re-seed the editor when the selection changes or the server responds. Reading `active`
+  // through an effect event keeps the latest gateway without re-running on every render.
+  const hydrateActive = useEffectEvent(() => {
+    if (!active) return
+    setActiveId(active.id)
+    setDraft({ ...active.settings })
+    setEnabled(active.enabled)
+  })
   useEffect(() => {
-    if (active) {
-      setActiveId(active.id)
-      setDraft({ ...active.settings })
-      setEnabled(active.enabled)
-    }
+    hydrateActive()
   }, [active?.id, q.data])
 
   const save = useMutation({

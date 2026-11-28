@@ -14,7 +14,7 @@ import { useQueryErrorToast } from '@/hooks/useQueryErrorToast'
 import { apiFetch } from '@/lib/api'
 import { toastApiError } from '@/lib/apiError'
 import { formatDisplayDateTime } from '@/lib/date'
-import { ticketStatusLabel } from '@/pages/account/AccountTicketsPage'
+import { ticketStatusLabel } from '@/pages/account/ticket-labels'
 
 type Reply = {
   id: number

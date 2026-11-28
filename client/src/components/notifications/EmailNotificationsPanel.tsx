@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import {
   useNotifySettingsQuery,
   type NotifySettings,
-} from '@/components/notifications/SiteNotificationsPanel'
+} from '@/components/notifications/notify-settings-query'
 import { QueryErrorState } from '@/components/QueryErrorState'
 import { FormSettingsSkeleton } from '@/components/skeletons'
 import { WcEmailsPanel } from '@/components/settings/WcEmailsPanel'

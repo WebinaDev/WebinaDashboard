@@ -11,15 +11,7 @@ import { toastApiError } from '@/lib/apiError'
 
 import type { TFunction } from 'i18next'
 
-export type DigikalaOrderMeta = {
-  marketplace?: string
-  digikala_fulfillment?: string
-  digikala_shipment_id?: string
-  digikala_native_status?: string
-  remote_status?: string
-  remote_order_id?: string
-  status?: string
-}
+import type { DigikalaOrderMeta } from '@/components/orders/digikala-order-rules'
 
 function nativeLabel(t: TFunction, status?: string) {
   if (!status) return ''
@@ -135,24 +127,4 @@ export function DigikalaOrderActions({ orderId, order, onDone }: DigikalaOrderAc
       </Button>
     </div>
   )
-}
-
-export function digikalaWooStatusAllowed(order: DigikalaOrderMeta, next: string): string | null {
-  if (order.marketplace !== 'digikala') {
-    return null
-  }
-  const fulfillment = order.digikala_fulfillment || 'digikala'
-  if (next === 'cancelled') {
-    return null
-  }
-  if (fulfillment === 'seller') {
-    if (['processing', 'completed'].includes(next)) {
-      return null
-    }
-    return 'digikala.invalidWooStatus'
-  }
-  if (['processing', 'completed', 'refunded'].includes(next)) {
-    return null
-  }
-  return 'digikala.invalidWooStatus'
 }
