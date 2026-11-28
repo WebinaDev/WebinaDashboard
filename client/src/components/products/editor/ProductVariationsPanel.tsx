@@ -31,6 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { MediaPickerDialog } from '@/components/magazine/MediaPickerDialog'
 import { SaleScheduleFields, WholesaleRuleFields } from '@/components/products/editor/ProductPricingPanel'
 import { isoToLocalInput } from '@/lib/date'
 import { useQueryErrorToast } from '@/hooks/useQueryErrorToast'
@@ -206,6 +207,8 @@ type VariationDraft = {
   attrValues: Record<string, string>
   referenceUrl: string
   wholesaleRule: WholesaleRuleForm
+  imageId: number
+  gallery: { id: number; url: string }[]
 }
 
 function buildVariationPatchBody(draft: VariationDraft): Record<string, unknown> {
@@ -232,6 +235,10 @@ function buildVariationPatchBodyFull(draft: VariationDraft, stockQty: number | n
     width: draft.width.trim(),
     height: draft.height.trim(),
     attributes: draft.attrValues,
+    // Per-variation cover + gallery: WooCommerce uses `_thumbnail_id` / `_product_image_gallery`
+    // on the variation exactly like on the parent, so sending both keeps the PDP in sync.
+    image_id: draft.imageId,
+    gallery_ids: draft.gallery.map((item) => item.id),
     wfcp: {
       purchase_price: draft.purchase.trim() === '' ? '' : draft.purchase.trim(),
       lock_price: draft.lockPrice,
@@ -260,6 +267,109 @@ type ProductVariationsPanelProps = {
   variationAxes?: VariationAxis[]
   /** True when the saved product has at least one variation attribute with options. */
   hasSavedVariationAttributes?: boolean
+}
+
+/**
+ * Per-variation cover + gallery editor.
+ *
+ * WooCommerce stores the variation cover in `_thumbnail_id` and the gallery in
+ * `_product_image_gallery` — the same metas the parent product uses — so whatever is picked here is
+ * exactly what the storefront swaps to when the shopper selects this variation.
+ */
+function VariationImages({
+  variationId,
+  imageId,
+  imageUrl,
+  gallery,
+  onChange,
+}: {
+  variationId: number
+  imageId: number
+  imageUrl: string
+  gallery: { id: number; url: string }[]
+  onChange: (next: { imageId: number; imageUrl: string; gallery: { id: number; url: string }[] }) => void
+}) {
+  const { t } = useTranslation()
+  const [pickCover, setPickCover] = useState(false)
+  const [pickGallery, setPickGallery] = useState(false)
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-sm font-medium">{t('products.variationImages.title')}</span>
+        <span className="text-muted-foreground text-xs">#{variationId}</span>
+      </div>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="space-y-1.5">
+          <Label className="text-xs">{t('products.variationImages.cover')}</Label>
+          <div className="flex items-center gap-2">
+            <div className="bg-muted flex size-16 items-center justify-center overflow-hidden rounded-md border">
+              {imageUrl ? (
+                <img src={imageUrl} alt="" className="size-full object-cover" />
+              ) : (
+                <span className="text-muted-foreground text-[10px]">
+                  {t('products.variationImages.none')}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col gap-1">
+              <Button type="button" size="sm" variant="outline" onClick={() => setPickCover(true)}>
+                {t('products.variationImages.pick')}
+              </Button>
+              {imageId > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onChange({ imageId: 0, imageUrl: '', gallery })}
+                >
+                  {t('products.variationImages.clear')}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Label className="text-xs">{t('products.variationImages.gallery')}</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            {gallery.map((item, index) => (
+              <div key={item.id} className="relative">
+                <div className="bg-muted size-12 overflow-hidden rounded-md border">
+                  {item.url ? <img src={item.url} alt="" className="size-full object-cover" /> : null}
+                </div>
+                <button
+                  type="button"
+                  aria-label={t('common.delete')}
+                  className="bg-background/90 absolute -top-1.5 -end-1.5 flex size-4 items-center justify-center rounded-full border text-[10px] leading-none"
+                  onClick={() => onChange({ imageId, imageUrl, gallery: gallery.filter((_, i) => i !== index) })}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <Button type="button" size="sm" variant="outline" onClick={() => setPickGallery(true)}>
+              {t('products.variationImages.addGallery')}
+            </Button>
+          </div>
+        </div>
+      </div>
+      <MediaPickerDialog
+        open={pickCover}
+        onOpenChange={setPickCover}
+        onSelect={(item) => onChange({ imageId: item.id, imageUrl: item.url, gallery })}
+      />
+      <MediaPickerDialog
+        open={pickGallery}
+        onOpenChange={setPickGallery}
+        onSelect={(item) =>
+          onChange({
+            imageId,
+            imageUrl,
+            gallery: gallery.some((g) => g.id === item.id) ? gallery : [...gallery, { id: item.id, url: item.url }],
+          })
+        }
+      />
+    </div>
+  )
 }
 
 function AxisSelects({
@@ -324,6 +434,7 @@ export function ProductVariationsPanel({
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
   const [generateOpen, setGenerateOpen] = useState(false)
   const [deleteAllOpen, setDeleteAllOpen] = useState(false)
+  const [rebuildOpen, setRebuildOpen] = useState(false)
   const [generatePreview, setGeneratePreview] = useState<{
     total: number
     existing: number
@@ -476,6 +587,36 @@ export function ProductVariationsPanel({
         return
       }
       toast.success(t('products.editor.repairVisibilityDone', { count: res.fixed ?? 0 }))
+    },
+    onError: (e: Error) => toastApiError(t, e),
+  })
+
+  // When the children's attribute values are themselves blank (wp-admin shows «هر رنگ‌بندی» for
+  // every row), no price repair can help: the matrix has to be rebuilt from the parent's axes.
+  const rebuildMatrix = useMutation({
+    mutationFn: () =>
+      apiFetch<{ deleted: number; created: number; filled?: number; total: number; reason?: string }>(
+        `shop/products/${productId}/variations/rebuild-matrix`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        },
+      ),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['product-variations', productId] })
+      void qc.invalidateQueries({ queryKey: ['product', productId] })
+      if (res.reason && !res.created && !res.filled) {
+        toast.warning(t(`products.editor.rebuildMatrixReason.${res.reason}`, { defaultValue: res.reason }))
+        return
+      }
+      toast.success(
+        t('products.editor.rebuildMatrixDone', {
+          filled: res.filled ?? 0,
+          created: res.created ?? 0,
+          deleted: res.deleted ?? 0,
+        }),
+      )
     },
     onError: (e: Error) => toastApiError(t, e),
   })
@@ -655,6 +796,15 @@ export function ProductVariationsPanel({
             onClick={() => void repairVisibility.mutateAsync()}
           >
             {t('products.editor.repairVisibility')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!hasSavedVariationAttributes || rebuildMatrix.isPending}
+            onClick={() => setRebuildOpen(true)}
+          >
+            {t('products.editor.rebuildMatrix')}
           </Button>
         </div>
 
@@ -843,6 +993,26 @@ export function ProductVariationsPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AlertDialog open={rebuildOpen} onOpenChange={setRebuildOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('products.editor.rebuildMatrixTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('products.editor.rebuildMatrixBody')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={rebuildMatrix.isPending}>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={rebuildMatrix.isPending}
+              onClick={(e) => {
+                e.preventDefault()
+                void rebuildMatrix.mutateAsync()
+              }}
+            >
+              {t('products.editor.rebuildMatrix')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }
@@ -922,6 +1092,13 @@ function VariationCard({
   const [width, setWidth] = useState(variation.width ?? '')
   const [height, setHeight] = useState(variation.height ?? '')
   const [attrValues, setAttrValues] = useState(() => hydrateAttrValues(axes, variation))
+  const [imageId, setImageId] = useState(Number(variation.image_id || 0))
+  const [imageUrl, setImageUrl] = useState(variation.image_url ?? '')
+  const [gallery, setGallery] = useState<{ id: number; url: string }[]>(() =>
+    variation.gallery && variation.gallery.length > 0
+      ? variation.gallery
+      : (variation.gallery_ids ?? []).map((id) => ({ id, url: '' })),
+  )
   const [dkp, setDkp] = useState(dkMap?.dk_product_id ? `DKP-${dkMap.dk_product_id}` : '')
   const [dkVariant, setDkVariant] = useState(dkMap?.dk_variant_id ?? '')
   const [dkPickList, setDkPickList] = useState<
@@ -957,6 +1134,11 @@ function VariationCard({
       attrValues: hydrateAttrValues(axes, variation),
       referenceUrl: variation.wfcp?.reference_url ?? '',
       wholesaleRule: hydrateVarWholesale(variation.wfcp?.wholesale_rule),
+      imageId: Number(variation.image_id || 0),
+      gallery:
+        variation.gallery && variation.gallery.length > 0
+          ? variation.gallery
+          : (variation.gallery_ids ?? []).map((id) => ({ id, url: '' })),
     }),
   )
   const draftRef = useRef<VariationDraft>(initialDraft)
@@ -985,6 +1167,8 @@ function VariationCard({
       attrValues,
       referenceUrl,
       wholesaleRule,
+      imageId,
+      gallery,
     }
   })
 
@@ -1068,6 +1252,11 @@ function VariationCard({
       attrValues: hydrateAttrValues(axes, variation),
       referenceUrl: variation.wfcp?.reference_url ?? '',
       wholesaleRule: hydrateVarWholesale(variation.wfcp?.wholesale_rule),
+      imageId: Number(variation.image_id || 0),
+      gallery:
+        variation.gallery && variation.gallery.length > 0
+          ? variation.gallery
+          : (variation.gallery_ids ?? []).map((id) => ({ id, url: '' })),
     }
     draftRef.current = nextDraft
     lastSavedRef.current = snapshotVariationDraft(nextDraft)
@@ -1085,6 +1274,9 @@ function VariationCard({
     setAttrValues(nextDraft.attrValues)
     setReferenceUrl(nextDraft.referenceUrl)
     setWholesaleRule(nextDraft.wholesaleRule)
+    setImageId(nextDraft.imageId)
+    setImageUrl(variation.image_url ?? '')
+    setGallery(nextDraft.gallery)
     setReferenceMeta(formatReferenceMeta(variation))
     setSaveStatus('idle')
     saveGenRef.current += 1
@@ -1227,6 +1419,19 @@ function VariationCard({
           }}
         />
       ) : null}
+
+      <VariationImages
+        variationId={variation.id}
+        imageId={imageId}
+        imageUrl={imageUrl}
+        gallery={gallery}
+        onChange={(next) => {
+          setImageId(next.imageId)
+          setImageUrl(next.imageUrl)
+          setGallery(next.gallery)
+          scheduleAutosave(true, { imageId: next.imageId, gallery: next.gallery })
+        }}
+      />
 
       <div className="grid gap-3 sm:grid-cols-2">
         {pricingOn ? (

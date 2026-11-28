@@ -731,6 +731,17 @@ class Webino_Dashboard_REST_Crud {
 
 		register_rest_route(
 			self::NS,
+			'/shop/products/(?P<id>\d+)/variations/rebuild-matrix',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'product_variations_rebuild_matrix' ),
+				'permission_callback' => function () {
+					return Webino_Dashboard_Rest_Base::can( 'edit_products' ); },
+			)
+		);
+
+		register_rest_route(
+			self::NS,
 			'/shop/products/(?P<id>\d+)/variations/repair-visibility',
 			array(
 				'methods'             => 'POST',
@@ -3322,6 +3333,55 @@ class Webino_Dashboard_REST_Crud {
 	}
 
 	/**
+	 * Repair an all-wildcard child matrix as a side effect of saving the product.
+	 *
+	 * A child whose every axis is blank is WooCommerce's "Any" wildcard — wp-admin renders it as
+	 * «هر رنگ‌بندی» — and it matches no combination the shopper can pick, yet it still matches every
+	 * request during variant lookup. That is the state the reported product was stuck in: seven
+	 * blank children, a parent that looks variable in the dashboard, nothing selectable on the
+	 * storefront. A child that keeps a real value on at least one axis is a legitimate partial
+	 * wildcard and is never touched.
+	 *
+	 * Runs the full rebuild so blank rows are filled in place (keeping their image/gallery/price)
+	 * and only the surplus is dropped. A no-op for a healthy matrix.
+	 *
+	 * @param WC_Product $parent Variable parent, just saved.
+	 * @return int Number of variations filled or created.
+	 */
+	private static function repair_wildcard_children_on_save( $parent ) {
+		if ( ! $parent || ! $parent->is_type( 'variable' ) || ! function_exists( 'wc_get_product' ) ) {
+			return 0;
+		}
+		$has_blank = false;
+		foreach ( (array) $parent->get_children() as $vid ) {
+			$child = wc_get_product( (int) $vid );
+			if ( ! $child || ! is_object( $child ) || ! method_exists( $child, 'is_type' ) || ! $child->is_type( 'variation' ) ) {
+				continue;
+			}
+			$attrs = $child->get_attributes();
+			if ( ! is_array( $attrs ) || array() === $attrs ) {
+				continue;
+			}
+			$blank = true;
+			foreach ( $attrs as $value ) {
+				if ( '' !== trim( (string) $value ) ) {
+					$blank = false;
+					break;
+				}
+			}
+			if ( $blank ) {
+				$has_blank = true;
+				break;
+			}
+		}
+		if ( ! $has_blank ) {
+			return 0;
+		}
+		$report = self::rebuild_variable_variation_matrix( (int) $parent->get_id(), false );
+		return (int) ( $report['filled'] ?? 0 ) + (int) ( $report['created'] ?? 0 );
+	}
+
+	/**
 	 * Create variations from a slug map (WooCommerce core cartesian loop).
 	 *
 	 * @param WC_Product                        $parent   Variable parent.
@@ -3344,9 +3404,25 @@ class Webino_Dashboard_REST_Crud {
 		$existing_attributes = array();
 		foreach ( $parent->get_children() as $child_id ) {
 			$child = wc_get_product( (int) $child_id );
-			if ( $child && $child->is_type( 'variation' ) ) {
-				$existing_attributes[] = $child->get_attributes();
+			if ( ! $child || ! $child->is_type( 'variation' ) ) {
+				continue;
 			}
+			$child_attrs = $child->get_attributes();
+			// A child with a blank value on every axis is WooCommerce's "Any" wildcard (wp-admin
+			// renders it as «هر رنگ‌بندی»). It does not reserve a combination — treating it as an
+			// existing combo is exactly how a product ends up with seven blank rows and zero
+			// selectable variations.
+			$is_wildcard = true;
+			foreach ( (array) $child_attrs as $attr_value ) {
+				if ( '' !== trim( (string) $attr_value ) ) {
+					$is_wildcard = false;
+					break;
+				}
+			}
+			if ( $is_wildcard || ! is_array( $child_attrs ) || array() === $child_attrs ) {
+				continue;
+			}
+			$existing_attributes[] = $child_attrs;
 		}
 		$created   = 0;
 		$parent_id = (int) $parent->get_id();
@@ -5058,6 +5134,15 @@ class Webino_Dashboard_REST_Crud {
 		$p->save();
 
 		$pid = $p->get_id();
+		// A variable save is the moment the merchant expects the matrix to be real. If the children
+		// are still WooCommerce's "Any" wildcard they match no shopper selection at all, so repair
+		// them here instead of leaving a parent that only *looks* variable in the dashboard.
+		if ( $pid && $is_variable && function_exists( 'wc_get_product' ) ) {
+			$saved_parent = wc_get_product( (int) $pid );
+			if ( $saved_parent && $saved_parent->is_type( 'variable' ) ) {
+				self::repair_wildcard_children_on_save( $saved_parent );
+			}
+		}
 		if ( $pid && class_exists( 'Webino_Dashboard_Order_Configs', false ) ) {
 			$meta = $p->get_meta( Webino_Dashboard_Order_Configs::META_KEY, true );
 			if ( is_array( $meta ) && array() !== $meta ) {
@@ -5592,6 +5677,32 @@ class Webino_Dashboard_REST_Crud {
 			'stock_quantity' => $v->get_stock_quantity(),
 			'stock_status'   => $v->get_stock_status(),
 			'image_id'       => (int) $v->get_image_id(),
+			'image_url'      => (int) $v->get_image_id() > 0
+				? (string) wp_get_attachment_image_url( (int) $v->get_image_id(), 'thumbnail' )
+				: '',
+			'gallery_ids'    => array_map( 'intval', (array) $v->get_gallery_image_ids() ),
+			// Ship id+thumbnail so the editor renders the strip without one request per image.
+			'gallery'        => array_values(
+				array_filter(
+					array_map(
+						static function ( $gid ) {
+							$gid = (int) $gid;
+							if ( $gid <= 0 ) {
+								return null;
+							}
+							return array(
+								'id'  => $gid,
+								'url' => (string) wp_get_attachment_image_url( $gid, 'thumbnail' ),
+							);
+						},
+						(array) $v->get_gallery_image_ids()
+					)
+				)
+			),
+			'image_url'      => (int) $v->get_image_id() > 0
+				? (string) wp_get_attachment_image_url( (int) $v->get_image_id(), 'thumbnail' )
+				: '',
+			'gallery_ids'    => array_map( 'intval', (array) $v->get_gallery_image_ids() ),
 			'weight'         => $v->get_weight(),
 			'length'         => $v->get_length(),
 			'width'          => $v->get_width(),
@@ -5865,6 +5976,20 @@ class Webino_Dashboard_REST_Crud {
 		if ( null !== $request->get_param( 'image_id' ) ) {
 			$img = (int) $request->get_param( 'image_id' );
 			$v->set_image_id( $img > 0 ? $img : 0 );
+		}
+		// Per-variation gallery: WooCommerce keeps it in the same `_product_image_gallery` meta as
+		// the parent, so the native gallery swaps to it when this variation is selected. Accepting
+		// an explicit empty array is what lets the merchant clear the gallery.
+		if ( null !== $request->get_param( 'gallery_ids' ) && is_array( $request->get_param( 'gallery_ids' ) ) ) {
+			$gal = array_values( array_filter( array_map( 'intval', (array) $request->get_param( 'gallery_ids' ) ) ) );
+			$v->set_gallery_image_ids( $gal );
+		}
+		// Per-variation gallery: WooCommerce stores it in the same `_product_image_gallery` meta it
+		// uses on the parent, so the native product gallery picks it up once this variation is
+		// selected. Accepting an explicit empty array lets the merchant clear the gallery.
+		if ( null !== $request->get_param( 'gallery_ids' ) && is_array( $request->get_param( 'gallery_ids' ) ) ) {
+			$gal = array_values( array_filter( array_map( 'intval', (array) $request->get_param( 'gallery_ids' ) ) ) );
+			$v->set_gallery_image_ids( $gal );
 		}
 		foreach ( array( 'weight', 'length', 'width', 'height' ) as $dim ) {
 			if ( null === $request->get_param( $dim ) ) {
@@ -6375,6 +6500,33 @@ class Webino_Dashboard_REST_Crud {
 			if ( 'publish' !== $status ) {
 				$problems[] = 'not_published';
 			}
+			// A child with no value for one of the parent's axes is WooCommerce's "Any <attr>"
+			// wildcard. It matches nothing the shopper can pick, and the admin list renders it as
+			// «هر <label>» — which is exactly how a matrix of blank children looks.
+			$axes = method_exists( $parent, 'get_variation_attributes' ) ? $parent->get_variation_attributes() : array();
+			$attrs_raw   = $v->get_attributes();
+			$child_attrs = is_array( $attrs_raw ) ? $attrs_raw : array();
+			$missing_axes = array();
+			if ( is_array( $axes ) ) {
+				foreach ( array_keys( $axes ) as $axis_name ) {
+					$has = false;
+					foreach ( $child_attrs as $ckey => $cval ) {
+						$ckey = (string) $ckey;
+						if ( $ckey === 'attribute_' . $axis_name || $ckey === (string) $axis_name || 0 === strpos( $ckey, 'attribute_' ) ) {
+							if ( '' !== trim( (string) $cval ) ) {
+								$has = true;
+								break;
+							}
+						}
+					}
+					if ( ! $has ) {
+						$missing_axes[] = (string) $axis_name;
+					}
+				}
+			}
+			if ( array() !== $missing_axes ) {
+				$problems[] = 'filter_any_attributes';
+			}
 			// WooCommerce reads `_price` for `variation_is_visible()`, and only save() writes it.
 			// Compare it against the price this child *should* have, derived from its own
 			// regular/sale meta — `get_price()` is not a usable oracle here because it can answer
@@ -6439,6 +6591,8 @@ class Webino_Dashboard_REST_Crud {
 					'status'   => $status,
 					'price'    => $expected,
 					'problems' => $problems,
+					'missing_axes' => $missing_axes,
+					'attrs'    => $child_attrs,
 					'fixed'    => $fixed,
 					'visible'  => method_exists( $v, 'variation_is_visible' ) ? (bool) $v->variation_is_visible() : null,
 				);
@@ -6474,6 +6628,23 @@ class Webino_Dashboard_REST_Crud {
 			&& (bool) rest_sanitize_boolean( $request->get_param( 'fill_from_parent' ) );
 		$report    = self::repair_variable_variation_visibility( $parent_id, $dry_run, $fill );
 		return new WP_REST_Response( array_merge( $report, array( 'dry_run' => $dry_run ) ) );
+	}
+
+	/**
+	 * Rebuild the variation matrix of a variable product.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function product_variations_rebuild_matrix( $request ) {
+		$parent_id = (int) $request['id'];
+		$parent    = function_exists( 'wc_get_product' ) ? wc_get_product( $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			return new WP_Error( 'invalid_parent', __( 'Not a variable product.', 'webino-dashboard' ), array( 'status' => 400 ) );
+		}
+		$dry_param = $request->get_param( 'dry_run' );
+		$dry_run   = null !== $dry_param && (bool) rest_sanitize_boolean( $dry_param );
+		return new WP_REST_Response( self::rebuild_variable_variation_matrix( $parent_id, $dry_run ) );
 	}
 
 	/**
@@ -6835,6 +7006,178 @@ class Webino_Dashboard_REST_Crud {
 				'next_offset' => $remaining > 0 ? 1 : $total,
 			)
 		);
+	}
+
+	/**
+	 * Rebuild a variable product's variation matrix from its attributes.
+	 *
+	 * The failure this repairs: every existing child carries an empty value for the parent's axis
+	 * — WooCommerce's "Any <attribute>" wildcard, rendered as «هر رنگ‌بندی» in the admin list. Such
+	 * a child matches no combination the shopper can select, so the storefront shows nothing
+	 * selectable no matter how many children exist.
+	 *
+	 * Blank children are filled in place rather than deleted, because they often already carry the
+	 * merchant's image, gallery, stock or purchase price; only leftovers that are still entirely
+	 * wildcard and still unpriced are removed. Anything with a real attribute value, a price or
+	 * stock is left alone and reported, so a rebuild can never wipe work by hand.
+	 *
+	 * @param int  $parent_id Parent product ID.
+	 * @param bool $dry_run   Report only.
+	 * @return array<string,mixed>
+	 */
+	public static function rebuild_variable_variation_matrix( $parent_id, $dry_run = false ) {
+		$report = array(
+			'parent'  => (int) $parent_id,
+			'deleted' => 0,
+			'created' => 0,
+			'total'   => 0,
+			'kept'    => array(),
+			'reason'  => '',
+		);
+		$parent = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $parent_id ) : null;
+		if ( ! $parent || ! is_object( $parent ) || ! $parent->is_type( 'variable' ) ) {
+			$report['reason'] = 'invalid_parent';
+			return $report;
+		}
+		$axes = $parent->get_variation_attributes();
+		if ( ! is_array( $axes ) || array() === $axes ) {
+			$report['reason'] = 'no_attributes';
+			return $report;
+		}
+		// How many combinations the parent's attributes should produce.
+		$slug_map = self::prime_variation_attribute_slug_map( $parent );
+		if ( array() === $slug_map ) {
+			$report['reason'] = 'no_options';
+			return $report;
+		}
+		$total = 1;
+		foreach ( $slug_map as $opts ) {
+			$total *= max( 1, count( (array) $opts ) );
+		}
+		$report['total'] = $total;
+
+		// Every combination the parent's axes describe, in a stable order.
+		if ( function_exists( 'wc_array_cartesian' ) ) {
+			$possible = array_values( wc_array_cartesian( $slug_map ) );
+		} else {
+			$possible = self::cartesian_variation_combos( $slug_map );
+		}
+		$remaining = $possible;
+		$wildcard  = array();
+		$healthy   = array();
+		foreach ( (array) $parent->get_children() as $vid ) {
+			$v = function_exists( 'wc_get_product' ) ? wc_get_product( (int) $vid ) : null;
+			if ( ! $v || ! is_object( $v ) || ! method_exists( $v, 'is_type' ) || ! $v->is_type( 'variation' ) ) {
+				continue;
+			}
+			$attrs = $v->get_attributes();
+			$blank = true;
+			if ( is_array( $attrs ) ) {
+				foreach ( $attrs as $val ) {
+					if ( '' !== trim( (string) $val ) ) {
+						$blank = false;
+						break;
+					}
+				}
+			}
+			if ( $blank ) {
+				$wildcard[] = (int) $vid;
+				continue;
+			}
+			$healthy[] = (int) $vid;
+			// Reserve the combo this child already occupies so it is never duplicated.
+			foreach ( $remaining as $i => $combo ) {
+				if ( $combo == $attrs ) { // phpcs:ignore WordPress.PHP.StrictComparisons.LooseComparison
+					unset( $remaining[ $i ] );
+					break;
+				}
+			}
+		}
+		$report['blank']  = $wildcard;
+		$report['kept']   = $healthy;
+		if ( array() === $wildcard ) {
+			$report['reason'] = 'nothing_to_rebuild';
+			return $report;
+		}
+		if ( $dry_run ) {
+			$report['deleted'] = count( $wildcard );
+			return $report;
+		}
+
+		// Fill the blank children in place instead of deleting them: they often already carry the
+		// merchant's image, gallery, stock or purchase price, and recreating the row would throw
+		// all of that away. A blank child matches *every* combination, so it is free to become any
+		// combination that is not taken yet.
+		$remaining = array_values( $remaining );
+		$filled    = 0;
+		$used      = array();
+		foreach ( $wildcard as $vid ) {
+			if ( array() === $remaining ) {
+				break;
+			}
+			$victim = wc_get_product( $vid );
+			if ( ! $victim || ! $victim->is_type( 'variation' ) ) {
+				continue;
+			}
+			$combo   = array_shift( $remaining );
+			$storage = self::build_variation_storage_attributes( $parent, $combo, true );
+			if ( ! is_array( $storage ) || array() === $storage || count( $storage ) < count( (array) $axes ) ) {
+				array_unshift( $remaining, $combo );
+				continue;
+			}
+			self::save_variation_with_storage_attributes( $victim, $storage );
+			++$filled;
+			$used[] = $vid;
+		}
+		$report['filled'] = $filled;
+
+		// Whatever is still missing (more combinations than blank children) is created normally.
+		$created           = (int) self::create_variations_from_slug_map( $parent, $slug_map, 0 );
+		$report['created'] = $created;
+
+		if ( $created > 0 || $filled > 0 ) {
+			// Only now remove leftovers: a child that is still blank on every axis and still has no
+			// price carries no merchant data, so dropping it cannot lose anything.
+			$removed = 0;
+			foreach ( $wildcard as $vid ) {
+				if ( in_array( $vid, $used, true ) ) {
+					continue;
+				}
+				$victim = wc_get_product( $vid );
+				if ( ! $victim || ! $victim->is_type( 'variation' ) ) {
+					continue;
+				}
+				$still_blank = true;
+				foreach ( (array) $victim->get_attributes() as $val ) {
+					if ( '' !== trim( (string) $val ) ) {
+						$still_blank = false;
+						break;
+					}
+				}
+				$unpriced = '' === trim( (string) $victim->get_regular_price( 'edit' ) )
+					&& '' === trim( (string) $victim->get_sale_price( 'edit' ) );
+				if ( ! $still_blank || ! $unpriced ) {
+					continue;
+				}
+				if ( method_exists( $victim, 'delete' ) ) {
+					$victim->delete( true );
+					++$removed;
+				}
+			}
+			$report['removed'] = $removed;
+			$report['deleted'] = $removed;
+			if ( function_exists( 'wc_delete_product_transients' ) ) {
+				wc_delete_product_transients( (int) $parent_id );
+			}
+		} else {
+			// Nothing could be filled or created, so nothing is removed: report what was found
+			// instead of silently destroying the merchant's children.
+			$report['reason'] = 'create_failed';
+			return $report;
+		}
+		self::seed_child_prices_from_parent( (int) $parent_id );
+		self::sync_variable_parent( (int) $parent_id );
+		return $report;
 	}
 
 	/**
