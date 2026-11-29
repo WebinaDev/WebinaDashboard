@@ -53,7 +53,18 @@ $dock = (string) file_get_contents( $root . '/Modules/basalam-module/client/comp
 wdt_assert( false !== strpos( $dock, 'MessageCircle' ), 'launcher renders a chat icon' );
 wdt_assert( false !== strpos( $dock, 'rounded-full' ), 'launcher uses a circular shape' );
 wdt_assert( false !== strpos( $dock, 'bg-[#ff5c35]' ), 'launcher uses the Basalam orange background' );
-wdt_assert( false !== strpos( $dock, 'left: max(' ) || false !== strpos( $css_entry, 'env(safe-area-inset-left)' ), 'launcher respects the left safe area' );
+wdt_assert( false !== strpos( $css_entry, 'env(safe-area-inset-left)' ), 'launcher respects the left safe area' );
+
+// Behavioural contract of the launcher, guarded because these were the reported bugs.
+wdt_assert( false === strpos( $dock, 'chatDockHint' ), 'no "the chat opens here" placeholder card' );
+wdt_assert( false !== strpos( $dock, 'mountChatWidget' ), 'launcher mounts the real chat panel' );
+wdt_assert( false !== strpos( $dock, 'dalan-chat-button' ), 'upstream duplicate launcher is removed' );
+wdt_assert( false !== strpos( $dock, 'unmountChatWidget' ), 'panel can be closed again' );
+wdt_assert( false === strpos( $dock, 'sessionStorage' ), 'closing does not hide the launcher forever' );
+wdt_assert( false !== strpos( $dock, 'style_url' ), 'upstream stylesheet URL is used' );
+
+$rest = (string) file_get_contents( $root . '/Modules/basalam-module/includes/class-webino-dashboard-rest-basalam.php' );
+wdt_assert( false !== strpos( $rest, "'style_url'" ), 'chat token endpoint returns the stylesheet URL' );
 
 echo $fail > 0 ? "\nFAILED: {$fail} assertion(s)\n" : "\nPASS: module Tailwind coverage\n";
 exit( $fail > 0 ? 1 : 0 );

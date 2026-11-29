@@ -157,6 +157,12 @@ export default defineConfig({
     },
   },
   base: './',
+  // Module code lives outside client/, so the tests can import it by path.
+  server: {
+    fs: {
+      allow: [path.resolve(__dirname), path.resolve(__dirname, '../Modules')],
+    },
+  },
   build: {
     outDir: '../assets/dashboard-build',
     emptyOutDir: true,

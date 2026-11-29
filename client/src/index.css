@@ -15,8 +15,16 @@
  * offsets are not at the mercy of generated-utility order.
  */
 #webino-basalam-chat-launcher {
+  /* `fixed` is a utility on the element, but keep the geometry here: these offsets have to react to
+     other fixed bottom UI and to the phone safe area, which generated utilities cannot do. */
+  position: fixed;
   left: max(1.25rem, env(safe-area-inset-left));
   bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+/* While the chat panel is open the launcher sits above it (it doubles as the close control). */
+#webino-basalam-chat-launcher[data-open='1'] {
+  z-index: 60;
 }
 
 html[data-webino-pwa-banner="1"] #webino-basalam-chat-launcher {

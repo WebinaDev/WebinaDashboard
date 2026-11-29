@@ -1,55 +1,138 @@
 import { useQuery } from '@tanstack/react-query'
-import { MessageCircle, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { MessageCircle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useLocation } from 'react-router-dom'
 
-import { Button } from '@/components/ui/button'
 import { apiFetch } from '@/lib/api'
-import { cn } from '@/lib/utils'
 
 import { BASALAM_CHAT_OPEN_EVENT } from './basalamChatBus'
 
 const SCRIPT_ID = 'basalam-chat-widget-script'
-const DISMISS_KEY = 'webino.basalam.chat.dismissed'
+const UPSTREAM_BUTTON_ID = 'dalan-chat-button'
+const UPSTREAM_ROOT_ID = 'dalan-chat-root'
+/** Marks the style element we inject for the upstream widget (it never enqueues its own CSS). */
+const STYLE_ID = 'basalam-chat-widget-style'
 
-type ChatToken = { enabled?: boolean; token?: string | null; script_url?: string }
+export type ChatToken = { enabled?: boolean; token?: string | null; script_url?: string; style_url?: string }
+
+const MOUNT_TIMEOUT_MS = 20000
+
+type ChatGlobals = {
+  mountChatWidget?: (cfg?: Record<string, unknown>) => void
+  unmountChatWidget?: () => void
+  ChatWidget?: {
+    mountChatWidget?: (cfg?: Record<string, unknown>) => void
+    unmountChatWidget?: () => void
+  }
+  dalanWidgetConfig?: Record<string, unknown>
+}
+
+function chatGlobals(): ChatGlobals {
+  return window as unknown as ChatGlobals
+}
+
+function resolveMountFn(): ((cfg?: Record<string, unknown>) => void) | null {
+  const g = chatGlobals()
+  return g.mountChatWidget ?? g.ChatWidget?.mountChatWidget ?? null
+}
+
+function resolveUnmountFn(): (() => void) | null {
+  const g = chatGlobals()
+  return g.unmountChatWidget ?? g.ChatWidget?.unmountChatWidget ?? null
+}
+
+function upstreamRootMounted(): boolean {
+  return document.getElementById(UPSTREAM_ROOT_ID) !== null
+}
 
 /**
- * Floating Basalam buyer-chat launcher, dashboard-native.
+ * The upstream loader (window.dalanWidgetConfig) always appends its OWN fixed orange button — that is
+ * the launcher merchants saw sitting at the top-right. We keep one dashboard-styled launcher instead,
+ * so the upstream button is removed whenever it appears (it can be re-created on resize).
+ */
+function suppressUpstreamButton() {
+  document.getElementById(UPSTREAM_BUTTON_ID)?.remove()
+}
+
+function injectUpstreamStyle(styleUrl: string | undefined) {
+  if (!styleUrl || document.getElementById(STYLE_ID)) {
+    return
+  }
+  const link = document.createElement('link')
+  link.id = STYLE_ID
+  link.rel = 'stylesheet'
+  link.href = styleUrl
+  document.head.appendChild(link)
+}
+
+/**
+ * Loads the upstream loader script. Resolves once it has run, or as soon as the mount function it
+ * installs shows up — whichever happens first, so a slow (or jsdom-style silent) load still mounts.
+ */
+function loadUpstreamScript(scriptUrl: string, token: string): Promise<void> {
+  if (resolveMountFn()) {
+    return Promise.resolve()
+  }
+  const pending = new Promise<void>((resolve) => {
+    const existing = document.getElementById(SCRIPT_ID)
+    if (existing) {
+      resolve()
+      return
+    }
+    const el = document.createElement('script')
+    el.id = SCRIPT_ID
+    el.src = scriptUrl
+    el.async = true
+    // The loader copies every attribute onto window.dalanWidgetConfig, so `token` is how the
+    // upstream chat bundle authenticates.
+    el.setAttribute('token', token)
+    el.dataset.basalamDock = '1'
+    el.addEventListener('load', () => resolve())
+    // A missing loader must not leave the launcher spinning forever.
+    el.addEventListener('error', () => resolve())
+    document.body.appendChild(el)
+  })
+  return Promise.race([pending, waitForMountFn(5000)])
+}
+
+/** Polls for the mount function the loader installs on window. */
+function waitForMountFn(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (resolveMountFn()) {
+      resolve()
+      return
+    }
+    const tick = window.setInterval(() => {
+      if (resolveMountFn()) {
+        window.clearInterval(tick)
+        window.clearTimeout(stop)
+        resolve()
+      }
+    }, 100)
+    const stop = window.setTimeout(() => {
+      window.clearInterval(tick)
+      resolve()
+    }, timeoutMs)
+  })
+}
+
+/**
+ * Basalam buyer-chat launcher, dashboard-native.
  *
- * The widget used to be injected into every wp-admin page by AdminRegistrar. /dashboard is the only
- * product surface now, so the launcher lives here: it sits in the dashboard shell (bottom-left),
- * follows the merchant across pages, and only loads the upstream chat bundle after an explicit
- * click — no third-party script on cold page loads.
+ * The upstream widget used to be injected into every wp-admin page by AdminRegistrar. /dashboard is
+ * the only product surface now, so this owns it: one round orange launcher at the bottom-left that
+ * opens the real Basalam chat panel directly — no intermediate "the chat opens here" placeholder.
+ * Clicking the launcher again (or the panel's own close button) closes the panel and brings the
+ * launcher straight back, so the chat is never lost.
  */
 export function BasalamChatDock() {
   const { t } = useTranslation()
-  const location = useLocation()
   const [open, setOpen] = useState(false)
-  const [dismissed, setDismissed] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const openRef = useRef(false)
 
-  useEffect(() => {
-    try {
-      setDismissed(window.sessionStorage.getItem(DISMISS_KEY) === '1')
-    } catch {
-      // Storage can be blocked; the dock simply starts visible.
-    }
-  }, [])
-
-  useEffect(() => {
-    const onOpen = () => {
-      setDismissed(false)
-      setOpen(true)
-      try {
-        window.sessionStorage.removeItem(DISMISS_KEY)
-      } catch {
-        // Storage can be blocked; opening for this render is enough.
-      }
-    }
-    window.addEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
-    return () => window.removeEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
-  }, [])
+  openRef.current = open
 
   const tokenQ = useQuery({
     queryKey: ['basalam', 'chat', 'dock'],
@@ -58,150 +141,164 @@ export function BasalamChatDock() {
     retry: false,
   })
 
-  const ready = Boolean(tokenQ.data?.enabled && tokenQ.data.token && tokenQ.data.script_url)
-  const active = open && !dismissed
+  const token = String(tokenQ.data?.token ?? '')
+  const scriptUrl = String(tokenQ.data?.script_url ?? '')
+  const styleUrl = tokenQ.data?.style_url ? String(tokenQ.data.style_url) : undefined
+  const ready = Boolean(tokenQ.data?.enabled && token && scriptUrl)
 
-  // The upstream loader (window.dalanWidgetConfig) creates its OWN fixed orange button and mounts
-  // the panel. We want a single, dashboard-styled circle at the bottom-left, so the loader is asked
-  // to render its panel only after our click and its duplicate launcher is removed.
+  const close = useCallback(() => {
+    setFailed(false)
+    setOpening(false)
+    const unmount = resolveUnmountFn()
+    if (typeof unmount === 'function') {
+      unmount()
+    } else {
+      document.getElementById(UPSTREAM_ROOT_ID)?.remove()
+    }
+    suppressUpstreamButton()
+    setOpen(false)
+  }, [])
+
+  const openChat = useCallback(() => {
+    setFailed(false)
+    setOpen(true)
+  }, [])
+
+  // Other dashboard surfaces (order detail, tickets …) can ask the dock to open.
   useEffect(() => {
-    if (!active || !ready) {
+    const onOpen = () => setOpen(true)
+    window.addEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
+    return () => window.removeEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
+  }, [])
+
+  // Mount the real chat panel while the dock is open; unmount it when the dock closes so the launcher
+  // is never left hidden behind a dead panel.
+  useEffect(() => {
+    if (!open || !ready) {
       return
     }
-    const already = document.getElementById(SCRIPT_ID)
-    if (already) {
-      return
-    }
-    const el = document.createElement('script')
-    el.id = SCRIPT_ID
-    el.src = String(tokenQ.data?.script_url)
-    el.async = true
-    el.setAttribute('token', String(tokenQ.data?.token))
-    el.dataset.basalamDock = '1'
-    document.body.appendChild(el)
+    let cancelled = false
+    let poll = 0
+    let timeout = 0
+    let observer: MutationObserver | null = null
+
+    setOpening(true)
+    injectUpstreamStyle(styleUrl)
     void apiFetch('basalam/chat/notify', {
       method: 'POST',
       body: JSON.stringify({ event: 'widget_opened', route: location.pathname }),
     }).catch(() => undefined)
 
-    return () => {
-      el.remove()
-    }
-  }, [active, ready, tokenQ.data?.script_url, tokenQ.data?.token, location.pathname])
-
-  // Mount the chat panel itself once the upstream bundle has loaded, and drop its own launcher.
-  useEffect(() => {
-    if (!active || !ready) {
-      return
-    }
-    let cancelled = false
-    const dropUpstreamButton = () => {
-      document.getElementById('dalan-chat-button')?.remove()
-    }
     const mount = () => {
       if (cancelled) {
-        return
+        return true
       }
-      const mountFn =
-        (window as unknown as { mountChatWidget?: (cfg?: unknown) => void }).mountChatWidget ??
-        (window as unknown as { ChatWidget?: { mountChatWidget?: (cfg?: unknown) => void } }).ChatWidget
-          ?.mountChatWidget
+      const mountFn = resolveMountFn()
       if (!mountFn) {
         return false
       }
       mountFn({
+        // Belt and braces: even if the loader ignores these, suppressUpstreamButton removes it.
         buttonBottom: '-9999px',
         buttonRight: '-9999px',
-        widgetStyle: { left: '20px', right: 'auto', height: '630px' },
+        buttonText: '',
       })
-      dropUpstreamButton()
+      suppressUpstreamButton()
+      window.clearInterval(poll)
+      window.clearTimeout(timeout)
+      setOpening(false)
       return true
     }
-    if (mount()) {
-      return () => {
-        cancelled = true
+
+    observer = new MutationObserver(suppressUpstreamButton)
+    observer.observe(document.body, { childList: true })
+
+    void loadUpstreamScript(scriptUrl, token).then(() => {
+      if (cancelled || mount()) {
+        return
       }
-    }
-    const timer = window.setInterval(() => {
-      if (mount()) {
-        window.clearInterval(timer)
-      }
-    }, 300)
+      poll = window.setInterval(mount, 150)
+      timeout = window.setTimeout(() => {
+        window.clearInterval(poll)
+        if (!cancelled) {
+          setOpening(false)
+          setFailed(true)
+          setOpen(false)
+        }
+      }, MOUNT_TIMEOUT_MS)
+    })
+
     return () => {
       cancelled = true
-      window.clearInterval(timer)
-      dropUpstreamButton()
-      const unmountFn =
-        (window as unknown as { unmountChatWidget?: () => void }).unmountChatWidget ??
-        (window as unknown as { ChatWidget?: { unmountChatWidget?: () => void } }).ChatWidget?.unmountChatWidget
-      if (typeof unmountFn === 'function') {
-        unmountFn()
+      window.clearInterval(poll)
+      window.clearTimeout(timeout)
+      observer?.disconnect()
+      suppressUpstreamButton()
+      const unmount = resolveUnmountFn()
+      if (typeof unmount === 'function') {
+        unmount()
+      }
+      document.getElementById(UPSTREAM_ROOT_ID)?.remove()
+    }
+  }, [open, ready, scriptUrl, token, styleUrl])
+
+  // While the panel is open, its own close button and click-outside both unmount it. Watch for that and
+  // return to the launcher instead of leaving an empty screen with nothing to click. This was the
+  // "I closed it and it never came back" bug.
+  useEffect(() => {
+    if (!open || !ready) {
+      return
+    }
+    let sawRoot = upstreamRootMounted()
+    const check = () => {
+      if (!openRef.current) {
+        return
+      }
+      if (upstreamRootMounted()) {
+        sawRoot = true
+        return
+      }
+      if (sawRoot) {
+        setOpen(false)
       }
     }
-  }, [active, ready])
-
-  const dismiss = useCallback(() => {
-    setOpen(false)
-    setDismissed(true)
-    try {
-      window.sessionStorage.setItem(DISMISS_KEY, '1')
-    } catch {
-      // Non-fatal: hiding for this render is enough.
+    const observer = new MutationObserver(() => {
+      suppressUpstreamButton()
+      check()
+    })
+    observer.observe(document.body, { childList: true })
+    const timer = window.setInterval(check, 400)
+    return () => {
+      observer.disconnect()
+      window.clearInterval(timer)
     }
-  }, [])
+  }, [open, ready])
 
-  // Connected booth only: an unconnected shop has nothing to chat about, and the empty dock would
-  // just be noise on every page.
-  if (!ready || dismissed) {
+  if (!ready) {
     return null
   }
 
+  const busy = opening && !failed
+
   return (
-    <>
-      {active ? (
-        <div className="fixed inset-x-3 bottom-3 z-40 flex justify-start sm:inset-x-auto sm:left-5 sm:bottom-5">
-          <div className="bg-card flex w-full max-w-sm flex-col overflow-hidden rounded-xl border shadow-lg">
-            <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-              <span className="text-sm font-medium">{t('basalam.chatDockTitle')}</span>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                aria-label={t('common.close')}
-                onClick={dismiss}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-            <p className="text-muted-foreground px-3 py-3 text-xs leading-relaxed">
-              {t('basalam.chatDockHint')}
-            </p>
-          </div>
-        </div>
+    <button
+      id="webino-basalam-chat-launcher"
+      type="button"
+      // While the panel is up the same button closes it — no dead-launcher state.
+      onClick={() => (open ? close() : openChat())}
+      title={t(open ? 'basalam.chatDockClose' : 'basalam.chatDockOpen')}
+      aria-label={t(open ? 'basalam.chatDockClose' : 'basalam.chatDockOpen')}
+      aria-expanded={open}
+      aria-busy={busy}
+      data-open={open ? '1' : '0'}
+      className="fixed z-40 grid size-14 place-items-center rounded-full bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform hover:scale-105 hover:bg-[#f04e29] active:scale-95 focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none"
+    >
+      {open ? (
+        <span className="block size-4 rotate-45 relative before:absolute before:top-1/2 before:left-0 before:h-0.5 before:w-4 before:-translate-y-1/2 before:rounded-full before:bg-white after:absolute after:top-0 after:left-1/2 after:h-4 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-white" />
       ) : (
-        <button
-          id="webino-basalam-chat-launcher"
-          type="button"
-          onClick={() => setOpen(true)}
-          title={t('basalam.chatDockOpen')}
-          aria-label={t('basalam.chatDockOpen')}
-          className={cn(
-            // Bottom-LEFT of the dashboard, a solid orange circle with a chat glyph. Every class here
-            // is also used in the shell, so the launcher keeps its look even if a module-only utility
-            // is ever missing from the emitted stylesheet (see index.css @source).
-            // bottom/left offsets and the safe-area bump live in index.css (#webino-basalam-chat-launcher)
-            // so they can react to other fixed bottom UI without fighting Tailwind's generated order.
-            'fixed z-40 grid size-14 place-items-center rounded-full',
-            'bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform',
-            'hover:scale-105 hover:bg-[#f04e29] active:scale-95',
-            'focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none',
-          )}
-        >
-          <MessageCircle className="size-6" aria-hidden="true" />
-        </button>
+        <MessageCircle className="size-6" aria-hidden="true" />
       )}
-    </>
+    </button>
   )
 }
 
