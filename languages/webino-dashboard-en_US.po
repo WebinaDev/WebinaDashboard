@@ -1093,3 +1093,9 @@ msgstr "Next coupons"
 
 msgid "carousel"
 msgstr "carousel"
+
+msgid "Move to the side"
+msgstr "Move to the side"
+
+msgid "Minimize"
+msgstr "Minimize"

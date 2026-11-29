@@ -1092,3 +1092,11 @@ msgstr ""
 
 msgid "carousel"
 msgstr ""
+
+#: includes/class-webino-dashboard-offer-engine.php
+msgid "Move to the side"
+msgstr ""
+
+#: includes/class-webino-dashboard-offer-engine.php
+msgid "Minimize"
+msgstr ""
