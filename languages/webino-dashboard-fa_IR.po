@@ -1123,3 +1123,9 @@ msgstr "کوپن‌های بعدی"
 
 msgid "carousel"
 msgstr "اسلایدر"
+
+msgid "Move to the side"
+msgstr "انتقال به کنار"
+
+msgid "Minimize"
+msgstr "کوچک کردن"
