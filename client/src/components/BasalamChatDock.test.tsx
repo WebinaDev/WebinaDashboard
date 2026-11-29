@@ -207,6 +207,38 @@ describe('BasalamChatDock', () => {
     expect(mount).toHaveBeenCalledTimes(2)
   })
 
+  it('positions itself bottom-left inline, independent of any stylesheet', async () => {
+    installUpstreamStub()
+    await renderDock()
+
+    const btn = launcher()!
+    // These three made the launcher sit at the top-right whenever the stylesheet did not apply.
+    expect(btn.style.position).toBe('fixed')
+    expect(btn.style.left).not.toBe('')
+    expect(btn.style.left).not.toBe('auto')
+    expect(btn.style.bottom).not.toBe('')
+    expect(btn.style.bottom).not.toBe('auto')
+    // Right/top must remain untouched, otherwise it anchors to the wrong corner.
+    expect(btn.style.right).toBe('')
+    expect(btn.style.top).toBe('')
+  })
+
+  it('hides and removes the upstream launcher even when the dock is closed', async () => {
+    installUpstreamStub()
+    await renderDock()
+
+    // The loader can re-create its button at any time, including before the first click.
+    installLoaderButton()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(document.getElementById('dalan-chat-button')).toBeNull()
+    // …and a stylesheet rule hides it if it is painted before removal runs.
+    const suppress = document.getElementById('basalam-chat-dock-suppress')
+    expect(suppress?.textContent).toContain('dalan-chat-button')
+  })
+
   it('renders nothing until the booth is connected', async () => {
     vi.mocked(apiFetch).mockResolvedValue({ enabled: false, token: null, script_url: '' })
     await renderDock()

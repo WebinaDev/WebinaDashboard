@@ -12,6 +12,8 @@ const UPSTREAM_BUTTON_ID = 'dalan-chat-button'
 const UPSTREAM_ROOT_ID = 'dalan-chat-root'
 /** Marks the style element we inject for the upstream widget (it never enqueues its own CSS). */
 const STYLE_ID = 'basalam-chat-widget-style'
+/** Hides the upstream launcher if it is ever painted before removal runs. */
+const SUPPRESS_STYLE_ID = 'basalam-chat-dock-suppress'
 
 export type ChatToken = { enabled?: boolean; token?: string | null; script_url?: string; style_url?: string }
 
@@ -51,7 +53,33 @@ function upstreamRootMounted(): boolean {
  * so the upstream button is removed whenever it appears (it can be re-created on resize).
  */
 function suppressUpstreamButton() {
-  document.getElementById(UPSTREAM_BUTTON_ID)?.remove()
+  // The loader's own launcher is always created with this id; remove every copy, whatever it looks
+  // like, so the only launcher on the page is ours.
+  for (const el of Array.from(document.querySelectorAll(`#${UPSTREAM_BUTTON_ID}, [id^="${UPSTREAM_BUTTON_ID}"]`))) {
+    el.remove()
+  }
+}
+
+/**
+ * Keeps the upstream launcher suppressed for the whole session, not just while the panel is open: the
+ * loader re-creates it on viewport changes. The stylesheet rule is a second line of defence in case a
+ * copy is painted before the observer runs.
+ */
+function startUpstreamSuppression(): () => void {
+  if (!document.getElementById(SUPPRESS_STYLE_ID)) {
+    const style = document.createElement('style')
+    style.id = SUPPRESS_STYLE_ID
+    style.textContent = `#${UPSTREAM_BUTTON_ID}{display:none!important}`
+    document.head.appendChild(style)
+  }
+  suppressUpstreamButton()
+  const observer = new MutationObserver(suppressUpstreamButton)
+  observer.observe(document.body, { childList: true, subtree: true })
+  const timer = window.setInterval(suppressUpstreamButton, 1000)
+  return () => {
+    observer.disconnect()
+    window.clearInterval(timer)
+  }
 }
 
 function injectUpstreamStyle(styleUrl: string | undefined) {
@@ -168,7 +196,11 @@ export function BasalamChatDock() {
   useEffect(() => {
     const onOpen = () => setOpen(true)
     window.addEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
-    return () => window.removeEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
+    const stopSuppression = startUpstreamSuppression()
+    return () => {
+      window.removeEventListener(BASALAM_CHAT_OPEN_EVENT, onOpen)
+      stopSuppression()
+    }
   }, [])
 
   // Mount the real chat panel while the dock is open; unmount it when the dock closes so the launcher
@@ -274,6 +306,35 @@ export function BasalamChatDock() {
     }
   }, [open, ready])
 
+  // Pin the launcher bottom-left imperatively. Inline `env()`/`max()` is dropped by some CSS parsers,
+  // so fall back to the plain rem offsets and then to pixels — never leave it to the stylesheet.
+  const launcherRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    const el = launcherRef.current
+    if (!el) {
+      return
+    }
+    const apply = (bottom: string, left: string) => {
+      el.style.setProperty('bottom', bottom)
+      el.style.setProperty('left', left)
+      el.style.removeProperty('top')
+      el.style.removeProperty('right')
+      return el.style.bottom !== '' && el.style.left !== ''
+    }
+    if (
+      apply(
+        'max(1.25rem, env(safe-area-inset-bottom))',
+        'max(1.25rem, env(safe-area-inset-left))',
+      )
+    ) {
+      return
+    }
+    if (apply('1.25rem', '1.25rem')) {
+      return
+    }
+    apply('20px', '20px')
+  })
+
   if (!ready) {
     return null
   }
@@ -282,6 +343,7 @@ export function BasalamChatDock() {
 
   return (
     <button
+      ref={launcherRef}
       id="webino-basalam-chat-launcher"
       type="button"
       // While the panel is up the same button closes it — no dead-launcher state.
@@ -291,7 +353,10 @@ export function BasalamChatDock() {
       aria-expanded={open}
       aria-busy={busy}
       data-open={open ? '1' : '0'}
-      className="fixed z-40 grid size-14 place-items-center rounded-full bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform hover:scale-105 hover:bg-[#f04e29] active:scale-95 focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none"
+      // `position` inline plus the imperative placement in the effect below: the launcher must land
+      // bottom-left even if a stale or partially-applied stylesheet wins the cascade.
+      style={{ position: 'fixed', zIndex: open ? 60 : 40 }}
+      className="grid size-14 place-items-center rounded-full bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform hover:scale-105 hover:bg-[#f04e29] active:scale-95 focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none"
     >
       {open ? (
         <span className="block size-4 rotate-45 relative before:absolute before:top-1/2 before:left-0 before:h-0.5 before:w-4 before:-translate-y-1/2 before:rounded-full before:bg-white after:absolute after:top-0 after:left-1/2 after:h-4 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-white" />
