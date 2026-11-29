@@ -6148,7 +6148,35 @@ function Oi() {
 		c.data?.script_url,
 		c.data?.token,
 		n.pathname
-	]);
+	]), l(() => {
+		if (!d || !u) return;
+		let e = !1, t = () => {
+			document.getElementById("dalan-chat-button")?.remove();
+		}, n = () => {
+			if (e) return;
+			let n = window.mountChatWidget ?? window.ChatWidget?.mountChatWidget;
+			return n ? (n({
+				buttonBottom: "-9999px",
+				buttonRight: "-9999px",
+				widgetStyle: {
+					left: "20px",
+					right: "auto",
+					height: "630px"
+				}
+			}), t(), !0) : !1;
+		};
+		if (n()) return () => {
+			e = !0;
+		};
+		let r = window.setInterval(() => {
+			n() && window.clearInterval(r);
+		}, 300);
+		return () => {
+			e = !0, window.clearInterval(r), t();
+			let n = window.unmountChatWidget ?? window.ChatWidget?.unmountChatWidget;
+			typeof n == "function" && n();
+		};
+	}, [d, u]);
 	let p = s(() => {
 		i(!1), o(!0);
 		try {
@@ -6178,12 +6206,17 @@ function Oi() {
 				children: e("basalam.chatDockHint")
 			})]
 		})
-	}) : /* @__PURE__ */ x("button", {
+	}) : /* @__PURE__ */ b("button", {
+		id: "webino-basalam-chat-launcher",
 		type: "button",
 		onClick: () => i(!0),
-		className: En("fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full px-4 py-2.5", "bg-[#ff5c35] text-sm font-medium text-white shadow-lg transition-transform", "hover:scale-105 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none"),
+		title: e("basalam.chatDockOpen"),
 		"aria-label": e("basalam.chatDockOpen"),
-		children: [/* @__PURE__ */ b(ae, { className: "size-4" }), /* @__PURE__ */ b("span", { children: e("basalam.chatDockOpen") })]
+		className: En("fixed z-40 grid size-14 place-items-center rounded-full", "bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform", "hover:scale-105 hover:bg-[#f04e29] active:scale-95", "focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none"),
+		children: /* @__PURE__ */ b(ae, {
+			className: "size-6",
+			"aria-hidden": "true"
+		})
 	}) });
 }
 //#endregion

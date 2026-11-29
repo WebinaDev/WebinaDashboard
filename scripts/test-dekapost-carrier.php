@@ -211,5 +211,31 @@ $bootstrap = (string) file_get_contents( $root . '/Modules/shipping-module/boots
 wd_assert( false !== strpos( $bootstrap, 'Webino_Shipping_Method_Dekapost::register()' ), 'bootstrap registers the WC method' );
 wd_assert( false !== strpos( $bootstrap, 'Webino_Shipping_Dekapost::init()' ), 'bootstrap initialises the carrier settings' );
 
+// ---- SMS patterns -----------------------------------------------------------
+// The SMS-patterns screen only renders events the backend catalog exposes, and the row label comes
+// from settings.shopSms.events.<key>. A carrier missing from either place is invisible to merchants.
+$sms_map = (string) file_get_contents( $root . '/Modules/sms-panel-module/includes/class-webino-dashboard-sms-order-map.php' );
+wd_assert( 1 === preg_match( "/'dekapost'\s*=>\s*array\(/", $sms_map ), 'SMS order map normalises dekapost carrier slug' );
+wd_assert( false !== strpos( $sms_map, "'dekapost'             => 'تحویل دکاپست'" ), 'SMS order map has a Persian dekapost status label' );
+
+if ( class_exists( 'Webino_Dashboard_Sms_Order_Map' ) ) {
+	$catalog_keys = array_column( Webino_Dashboard_Sms_Order_Map::event_catalog(), 'key' );
+	wd_assert( in_array( 'dekapost', $catalog_keys, true ), 'SMS event catalog offers a dekapost pattern event' );
+}
+
+$fa = json_decode( (string) file_get_contents( $root . '/client/src/i18n/locales/fa.json' ), true );
+$en = json_decode( (string) file_get_contents( $root . '/client/src/i18n/locales/en.json' ), true );
+wd_assert( isset( $fa['settings.shopSms.events.dekapost'] ), 'fa i18n labels the dekapost SMS event' );
+wd_assert( isset( $en['settings.shopSms.events.dekapost'] ), 'en i18n labels the dekapost SMS event' );
+
+$patterns_page = (string) file_get_contents( $root . '/Modules/sms-panel-module/client/pages/marketing/sms/SmsPatternsPage.tsx' );
+wd_assert( false !== strpos( $patterns_page, "'dekapost'" ), 'SMS patterns screen knows the dekapost tracking event' );
+
+// ---- Tracking portal --------------------------------------------------------
+// Merchants click through to the Dekapost tracking portal; the URL template must stay on that host.
+$settings_page = (string) file_get_contents( $root . '/Modules/shipping-module/client/pages/DekapostSettingsPage.tsx' );
+wd_assert( false !== strpos( $settings_page, 'https://tracking.dekapost.ir/' ), 'dekapost screen links to the tracking portal' );
+wd_assert( false !== strpos( $settings_page, '{code}' ), 'tracking template carries the {code} placeholder' );
+
 echo $GLOBALS['wd_fail'] > 0 ? "\nFAILED: {$GLOBALS['wd_fail']} assertion(s)\n" : "\nPASS: Dekapost carrier contract\n";
 exit( $GLOBALS['wd_fail'] > 0 ? 1 : 0 );
