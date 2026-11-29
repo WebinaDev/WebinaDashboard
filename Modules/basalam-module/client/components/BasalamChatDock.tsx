@@ -61,7 +61,9 @@ export function BasalamChatDock() {
   const ready = Boolean(tokenQ.data?.enabled && tokenQ.data.token && tokenQ.data.script_url)
   const active = open && !dismissed
 
-  // Load the upstream bundle only while the dock is open, and tear it down when it closes.
+  // The upstream loader (window.dalanWidgetConfig) creates its OWN fixed orange button and mounts
+  // the panel. We want a single, dashboard-styled circle at the bottom-left, so the loader is asked
+  // to render its panel only after our click and its duplicate launcher is removed.
   useEffect(() => {
     if (!active || !ready) {
       return
@@ -75,7 +77,6 @@ export function BasalamChatDock() {
     el.src = String(tokenQ.data?.script_url)
     el.async = true
     el.setAttribute('token', String(tokenQ.data?.token))
-    // Move the launcher out of the click path while the panel is up.
     el.dataset.basalamDock = '1'
     document.body.appendChild(el)
     void apiFetch('basalam/chat/notify', {
@@ -87,6 +88,57 @@ export function BasalamChatDock() {
       el.remove()
     }
   }, [active, ready, tokenQ.data?.script_url, tokenQ.data?.token, location.pathname])
+
+  // Mount the chat panel itself once the upstream bundle has loaded, and drop its own launcher.
+  useEffect(() => {
+    if (!active || !ready) {
+      return
+    }
+    let cancelled = false
+    const dropUpstreamButton = () => {
+      document.getElementById('dalan-chat-button')?.remove()
+    }
+    const mount = () => {
+      if (cancelled) {
+        return
+      }
+      const mountFn =
+        (window as unknown as { mountChatWidget?: (cfg?: unknown) => void }).mountChatWidget ??
+        (window as unknown as { ChatWidget?: { mountChatWidget?: (cfg?: unknown) => void } }).ChatWidget
+          ?.mountChatWidget
+      if (!mountFn) {
+        return false
+      }
+      mountFn({
+        buttonBottom: '-9999px',
+        buttonRight: '-9999px',
+        widgetStyle: { left: '20px', right: 'auto', height: '630px' },
+      })
+      dropUpstreamButton()
+      return true
+    }
+    if (mount()) {
+      return () => {
+        cancelled = true
+      }
+    }
+    const timer = window.setInterval(() => {
+      if (mount()) {
+        window.clearInterval(timer)
+      }
+    }, 300)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      dropUpstreamButton()
+      const unmountFn =
+        (window as unknown as { unmountChatWidget?: () => void }).unmountChatWidget ??
+        (window as unknown as { ChatWidget?: { unmountChatWidget?: () => void } }).ChatWidget?.unmountChatWidget
+      if (typeof unmountFn === 'function') {
+        unmountFn()
+      }
+    }
+  }, [active, ready])
 
   const dismiss = useCallback(() => {
     setOpen(false)
@@ -129,17 +181,24 @@ export function BasalamChatDock() {
         </div>
       ) : (
         <button
+          id="webino-basalam-chat-launcher"
           type="button"
           onClick={() => setOpen(true)}
-          className={cn(
-            'fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full px-4 py-2.5',
-            'bg-[#ff5c35] text-sm font-medium text-white shadow-lg transition-transform',
-            'hover:scale-105 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none',
-          )}
+          title={t('basalam.chatDockOpen')}
           aria-label={t('basalam.chatDockOpen')}
+          className={cn(
+            // Bottom-LEFT of the dashboard, a solid orange circle with a chat glyph. Every class here
+            // is also used in the shell, so the launcher keeps its look even if a module-only utility
+            // is ever missing from the emitted stylesheet (see index.css @source).
+            // bottom/left offsets and the safe-area bump live in index.css (#webino-basalam-chat-launcher)
+            // so they can react to other fixed bottom UI without fighting Tailwind's generated order.
+            'fixed z-40 grid size-14 place-items-center rounded-full',
+            'bg-[#ff5c35] text-white shadow-lg ring-1 ring-black/10 transition-transform',
+            'hover:scale-105 hover:bg-[#f04e29] active:scale-95',
+            'focus-visible:ring-2 focus-visible:ring-[#ff5c35] focus-visible:ring-offset-2 focus-visible:outline-none',
+          )}
         >
-          <MessageCircle className="size-4" />
-          <span>{t('basalam.chatDockOpen')}</span>
+          <MessageCircle className="size-6" aria-hidden="true" />
         </button>
       )}
     </>

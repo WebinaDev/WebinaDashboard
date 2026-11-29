@@ -101,6 +101,20 @@ export function PwaInstallBanner({ className, variant = 'shell' }: Props) {
     setDismissed()
   }, [deferred])
 
+  // Shell banner occupies the full bottom strip on phones. Publish that on <html> so other
+  // fixed bottom widgets (Basalam chat launcher) can shift above it instead of hiding behind it.
+  const shellVisible = visible && variant === 'shell'
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (shellVisible) {
+      root.setAttribute('data-webino-pwa-banner', '1')
+    } else {
+      root.removeAttribute('data-webino-pwa-banner')
+    }
+    return () => root.removeAttribute('data-webino-pwa-banner')
+  }, [shellVisible])
+
   if (!visible) return null
 
   return (
