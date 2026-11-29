@@ -1,0 +1,1 @@
+import{t as e}from"./SettingsModulesChrome-PGNQQdsm.js";import{t}from"./WncPlatformPanel-B2yR_zjs.js";import{jsx as n}from"react/jsx-runtime";function r(){return n(e,{children:n(t,{platform:`snapppay-search`,titleKey:`wnc.modules.snapppay-search.title`,subtitleKey:`wnc.modules.snapppay-search.subtitle`,feedPlatform:!0,embedded:!0})})}export{r as default};

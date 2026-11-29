@@ -874,19 +874,27 @@ final class Webino_Dashboard_REST_Basalam {
 		if ( ! self::engine_ready() || ! webinoBasalamSettings()->hasToken() ) {
 			return new WP_REST_Response( array( 'token' => null, 'enabled' => false ) );
 		}
-		$token = (string) webinoBasalamSettings()->getSettings( 'token' );
-		$script = '';
-		if ( class_exists( '\\WebinoBasalam\\Registrar\\AdminRegistrar' ) ) {
-			$script = \WebinoBasalam\Registrar\AdminRegistrar::assetsUrl( 'chat/widget-loader.js' );
-		} elseif ( function_exists( 'webinoBasalamPlugin' ) ) {
-			$script = trailingslashit( (string) webinoBasalamPlugin()->pluginUrl() ) . 'assets/chat/widget-loader.js';
-		}
+		$token   = (string) webinoBasalamSettings()->getSettings( 'token' );
+		$assets  = function ( $file ) {
+			if ( class_exists( '\\WebinoBasalam\\Registrar\\AdminRegistrar' ) ) {
+				return \WebinoBasalam\Registrar\AdminRegistrar::assetsUrl( $file );
+			}
+			if ( function_exists( 'webinoBasalamPlugin' ) ) {
+				return trailingslashit( (string) webinoBasalamPlugin()->pluginUrl() ) . 'assets/' . $file;
+			}
+			return '';
+		};
+		$script = $assets( 'chat/widget-loader.js' );
+		// The upstream loader injects chat-app-bundle.js but never its stylesheet. Without it the panel
+		// mounts unstyled, so the API hands the dock the stylesheet URL to link in on demand.
+		$style  = $assets( 'chat/dalan.css' );
 		// Token is for in-browser widget injection only; do not expose admin URLs or log it.
 		return new WP_REST_Response(
 			array(
 				'enabled'    => '' !== $token,
 				'token'      => $token,
 				'script_url' => $script,
+				'style_url'  => $style,
 			)
 		);
 	}

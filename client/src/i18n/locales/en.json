@@ -6759,6 +6759,7 @@
   "basalam.onboardingStep3Body": "Now connect products to the booth and manage Basalam orders from the dashboard.",
   "basalam.onboardingStep3Cta": "Manage products",
   "basalam.chatDockOpen": "Basalam buyer chat",
+  "basalam.chatDockClose": "Close chat",
   "basalam.chatDockTitle": "Buyer chat",
   "basalam.chatDockHint": "The Basalam chat window opens over this page, so you can keep working in the dashboard.",
   "shipping.dekapost.title": "Dekapost",
