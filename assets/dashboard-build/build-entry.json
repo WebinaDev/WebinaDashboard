@@ -15,6 +15,6 @@
     "react-i18next": "shared/react-i18next.js",
     "sonner": "shared/sonner.js"
   },
-  "builtAt": "2026-11-29T08:29:23.882Z",
-  "pluginVersion": "0.10.5"
+  "builtAt": "2026-11-29T08:44:20.583Z",
+  "pluginVersion": "0.10.6"
 }
