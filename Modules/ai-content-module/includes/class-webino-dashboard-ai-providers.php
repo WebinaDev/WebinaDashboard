@@ -103,7 +103,7 @@ final class Webino_Dashboard_AI_Providers {
 		if ( ! is_string( $host ) || '' === $host ) {
 			return false;
 		}
-		return in_array( strtolower( $host ), array( 'api.gapgpt.app', 'api.gapapi.com' ), true );
+		return in_array( strtolower( $host ), array( 'api.gapgpt.ir', 'api.gapapi.com' ), true );
 	}
 
 	/**
@@ -300,7 +300,7 @@ final class Webino_Dashboard_AI_Providers {
 		}
 		if ( 'gapgpt' === $provider ) {
 			$result = self::call_openai_compatible(
-				'https://api.gapgpt.app/v1/chat/completions',
+				'https://api.gapgpt.ir/v1/chat/completions',
 				$api_key,
 				$gapgpt,
 				$system,
@@ -347,11 +347,23 @@ final class Webino_Dashboard_AI_Providers {
 	 */
 	private static function call_openai_compatible( $url, $api_key, $model, $system, $user, $settings = array(), $extra = array() ) {
 		$temp = min( 2, max( 0, (float) ( $settings['temperature'] ?? 0.55 ) ) );
+		$user_content = $user;
+		if ( ! empty( $extra['images'] ) && is_array( $extra['images'] ) ) {
+			$user_content = array( array( 'type' => 'text', 'text' => $user ) );
+			foreach ( $extra['images'] as $image ) {
+				if ( ! empty( $image['mime'] ) && ! empty( $image['data'] ) ) {
+					if ( ! empty( $image['id'] ) ) {
+						$user_content[] = array( 'type' => 'text', 'text' => 'Attachment ID: ' . (int) $image['id'] );
+					}
+					$user_content[] = array( 'type' => 'image_url', 'image_url' => array( 'url' => 'data:' . $image['mime'] . ';base64,' . $image['data'] ) );
+				}
+			}
+		}
 		$body = array(
 			'model'       => $model,
 			'messages'    => array(
 				array( 'role' => 'system', 'content' => $system ),
-				array( 'role' => 'user', 'content' => $user ),
+				array( 'role' => 'user', 'content' => $user_content ),
 			),
 			'temperature' => $temp,
 		);
@@ -653,6 +665,16 @@ final class Webino_Dashboard_AI_Providers {
 			),
 			'generationConfig'  => $gen,
 		);
+		if ( ! empty( $extra['images'] ) && is_array( $extra['images'] ) ) {
+			foreach ( $extra['images'] as $image ) {
+				if ( ! empty( $image['mime'] ) && ! empty( $image['data'] ) ) {
+					if ( ! empty( $image['id'] ) ) {
+						$body['contents'][0]['parts'][] = array( 'text' => 'Attachment ID: ' . (int) $image['id'] );
+					}
+					$body['contents'][0]['parts'][] = array( 'inline_data' => array( 'mime_type' => $image['mime'], 'data' => $image['data'] ) );
+				}
+			}
+		}
 		if ( ! empty( $extra['search'] ) ) {
 			$body['tools'] = array( array( 'google_search' => (object) array() ) );
 		}
@@ -751,7 +773,7 @@ final class Webino_Dashboard_AI_Providers {
 			}
 		}
 
-		$fetch   = self::gapgpt_http_get( 'https://api.gapgpt.app/v1/models', $api_key );
+		$fetch   = self::gapgpt_http_get( 'https://api.gapgpt.ir/v1/models', $api_key );
 		$response = $fetch['response'];
 		if ( is_wp_error( $response ) ) {
 			$fallback = self::gapgpt_http_get( 'https://api.gapapi.com/v1/models', $api_key );
@@ -894,7 +916,7 @@ final class Webino_Dashboard_AI_Providers {
 		$quality = isset( $quality_map[ $quality ] ) ? $quality_map[ $quality ] : 'high';
 		$n = max( 1, min( 1, (int) ( $opts['n'] ?? 1 ) ) );
 
-		$base = 'gapgpt' === $provider ? 'https://api.gapgpt.app/v1/images/generations' : 'https://api.openai.com/v1/images/generations';
+		$base = 'gapgpt' === $provider ? 'https://api.gapgpt.ir/v1/images/generations' : 'https://api.openai.com/v1/images/generations';
 		$body = array(
 			'model'  => $model,
 			'prompt' => $prompt,

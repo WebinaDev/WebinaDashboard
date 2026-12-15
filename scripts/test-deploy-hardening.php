@@ -91,7 +91,7 @@ if ( ! function_exists( 'esc_html' ) ) {
 }
 if ( ! function_exists( 'home_url' ) ) {
 	function home_url( $path = '' ) {
-		return 'https://shop.test' . $path;
+		return ( $GLOBALS['wd_home'] ?? 'https://shop.test' ) . $path;
 	}
 }
 if ( ! function_exists( 'wp_parse_url' ) ) {
@@ -132,6 +132,12 @@ if ( ! function_exists( 'headers_sent' ) ) {
 if ( ! class_exists( 'WP_Query' ) ) {
 	class WP_Query {
 		public $is_404 = true;
+		public $is_home = true;
+		public $is_archive = true;
+		public $is_posts_page = true;
+		public function set( $key, $value ) {
+			$GLOBALS['wd_qv'][ $key ] = $value;
+		}
 	}
 }
 if ( ! class_exists( 'WP_REST_Response' ) ) {
@@ -186,21 +192,63 @@ $GLOBALS['wd_status']    = null;
 $GLOBALS['wp_query']     = new WP_Query();
 
 $rewrite = new Webino_Dashboard_Rewrite();
-wd_assert( 'dashboard 404 filter returns false', false === $rewrite->clear_dashboard_404( true ) );
+wd_assert( 'dashboard preempts default 404 handling', true === $rewrite->clear_dashboard_404( false ) );
 wd_assert( 'wp_query 404 flag cleared', false === $GLOBALS['wp_query']->is_404 );
 wd_assert( 'status reset to 200', 200 === $GLOBALS['wd_status'] );
 wd_assert( 'nocache headers sent', true === $GLOBALS['wd_nocache'] );
 
 // --- 2. a real 404 elsewhere is untouched ----------------------------------
+$_SERVER['REQUEST_URI'] = '/missing-page/';
 $GLOBALS['wd_qv']    = array();
 $GLOBALS['wd_status'] = null;
 $GLOBALS['wp_query']  = new WP_Query();
-wd_assert( 'non-dashboard 404 untouched', true === $rewrite->clear_dashboard_404( true ) );
+wd_assert( 'non-dashboard 404 untouched', false === $rewrite->clear_dashboard_404( false ) );
 wd_assert( 'non-dashboard wp_query untouched', true === $GLOBALS['wp_query']->is_404 );
 wd_assert( 'non-dashboard status untouched', null === $GLOBALS['wd_status'] );
 
 // --- 3. non-404 requests pass through --------------------------------------
-wd_assert( 'non-404 request passes through', false === $rewrite->clear_dashboard_404( false ) );
+wd_assert( 'previous preemption passes through', true === $rewrite->clear_dashboard_404( true ) );
+
+$_SERVER['REQUEST_URI'] = '/dashboard/shop/products/12/';
+$GLOBALS['wd_qv'] = array();
+$GLOBALS['wp_query'] = new WP_Query();
+wd_assert( 'dashboard path recognized without query var', $rewrite->is_dashboard_request() );
+$rewrite->prepare_dashboard_query();
+wd_assert( 'dashboard query vars restored', '1' === $GLOBALS['wd_qv']['webino_dashboard'] && 'shop/products/12' === $GLOBALS['wd_qv']['wd_path'] );
+wd_assert( 'dashboard is not classified as blog archive', ! $GLOBALS['wp_query']->is_home && ! $GLOBALS['wp_query']->is_archive && ! $GLOBALS['wp_query']->is_posts_page && ! $GLOBALS['wp_query']->is_404 );
+
+$_SERVER['REQUEST_URI'] = '/dashboard-extra/';
+$GLOBALS['wd_qv'] = array();
+$GLOBALS['wp_query'] = new WP_Query();
+$rewrite->prepare_dashboard_query();
+wd_assert( 'similar route retains normal query flags', ! $rewrite->is_dashboard_request() && $GLOBALS['wp_query']->is_home && $GLOBALS['wp_query']->is_archive );
+
+$_SERVER['REQUEST_URI'] = '/dashboard/shop/products/12/?filter=1';
+$wp = (object) array( 'query_vars' => array( 'error' => '404', 'pagename' => 'dashboard/shop/products/12', 'custom' => 'keep' ) );
+$rewrite->parse_dashboard_request( $wp );
+wd_assert( 'stale rewrite maps dashboard route', '1' === $wp->query_vars['webino_dashboard'] && 'shop/products/12' === $wp->query_vars['wd_path'] );
+wd_assert( 'stale rewrite clears 404 and conflicting page', ! isset( $wp->query_vars['error'] ) && ! isset( $wp->query_vars['pagename'] ) && 'keep' === $wp->query_vars['custom'] );
+
+$_SERVER['REQUEST_URI'] = '/dashboard/';
+$wp = (object) array( 'query_vars' => array( 'webino_dashboard' => '1', 'error' => '404' ) );
+$rewrite->parse_dashboard_request( $wp );
+wd_assert( 'matched rewrite clears stale error', ! isset( $wp->query_vars['error'] ) );
+
+$_SERVER['REQUEST_URI'] = '/dashboard-extra/';
+$wp = (object) array( 'query_vars' => array( 'error' => '404' ) );
+$rewrite->parse_dashboard_request( $wp );
+wd_assert( 'similar paths remain normal WordPress routes', ! isset( $wp->query_vars['webino_dashboard'] ) && '404' === $wp->query_vars['error'] );
+
+$GLOBALS['wd_home'] = 'https://shop.test/store';
+$_SERVER['REQUEST_URI'] = '/store/dashboard/login/';
+$wp = (object) array( 'query_vars' => array( 'error' => '404' ) );
+$rewrite->parse_dashboard_request( $wp );
+wd_assert( 'subdirectory dashboard route is mapped', 'login' === $wp->query_vars['wd_path'] && ! isset( $wp->query_vars['error'] ) );
+$_SERVER['REQUEST_URI'] = '/dashboard/login/';
+$wp = (object) array( 'query_vars' => array( 'error' => '404' ) );
+$rewrite->parse_dashboard_request( $wp );
+wd_assert( 'outside subdirectory stays untouched', ! isset( $wp->query_vars['webino_dashboard'] ) && '404' === $wp->query_vars['error'] );
+unset( $GLOBALS['wd_home'] );
 
 // --- 4. partial deploy still exposes JSON ---------------------------------
 Webino_Dashboard_Bootstrap::register_minimal_routes();

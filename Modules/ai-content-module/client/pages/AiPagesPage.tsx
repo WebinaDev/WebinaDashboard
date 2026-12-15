@@ -16,11 +16,13 @@ export default function AiPagesPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [seoFields, setSeoFields] = useState<string[]>(['title', 'description', 'focus_keyword'])
   const [prompts, setPrompts] = useState<Record<number, string>>({})
 
   const listQ = useQuery({
-    queryKey: ['ai-content', 'pages', search],
-    queryFn: () => fetchAiPages(1, search),
+    queryKey: ['ai-content', 'pages', search, page],
+    queryFn: () => fetchAiPages(page, search),
   })
   useQueryErrorToast(listQ)
 
@@ -43,6 +45,12 @@ export default function AiPagesPage() {
     onError: (e: Error) => toastApiError(t, e),
   })
 
+  const seo = useMutation({
+    mutationFn: (id: number) => generateAi({ type: 'page', id, payload: { seo_only: true, fields: seoFields } }),
+    onSuccess: () => { toast.success(t('aiContent.jobQueued')); void qc.invalidateQueries({ queryKey: ['ai-content'] }) },
+    onError: (e: Error) => toastApiError(t, e),
+  })
+
   return (
     <div className="space-y-4">
       <div>
@@ -54,10 +62,18 @@ export default function AiPagesPage() {
       ) : null}
       <Input
         value={search}
-        onChange={(e) => setSearch(e.target.value)}
+        onChange={(e) => { setSearch(e.target.value); setPage(1) }}
         placeholder={t('aiContent.pagesSearch')}
         className="max-w-sm"
       />
+      <div className="flex flex-wrap gap-3">
+        {['title', 'description', 'focus_keyword'].map((field) => (
+          <label key={field} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={seoFields.includes(field)} onChange={(event) => setSeoFields((current) => event.target.checked ? [...current, field] : current.filter((item) => item !== field))} />
+            {t(`aiContent.pageSeoField.${field}`)}
+          </label>
+        ))}
+      </div>
       <Card>
         <CardHeader>
           <CardTitle>{t('aiContent.pagesList')}</CardTitle>
@@ -76,6 +92,9 @@ export default function AiPagesPage() {
                   </div>
                 </div>
                 <div className="flex gap-2">
+                  <Button size="sm" variant="outline" disabled={seo.isPending || !seoFields.length} onClick={() => void seo.mutateAsync(row.id)}>
+                    {t('aiContent.pageSeoGenerate')}
+                  </Button>
                   {row.elementor_url ? (
                     <Button size="sm" variant="ghost" asChild>
                       <a href={row.elementor_url} target="_blank" rel="noreferrer">
@@ -99,6 +118,11 @@ export default function AiPagesPage() {
           {!listQ.data?.items?.length ? (
             <p className="text-sm text-muted-foreground">{t('aiContent.noPages')}</p>
           ) : null}
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>{t('aiContent.previousPage')}</Button>
+            <span className="text-sm">{page}</span>
+            <Button size="sm" variant="outline" disabled={page * 50 >= (listQ.data?.found ?? 0)} onClick={() => setPage((current) => current + 1)}>{t('aiContent.nextPage')}</Button>
+          </div>
         </CardContent>
       </Card>
     </div>

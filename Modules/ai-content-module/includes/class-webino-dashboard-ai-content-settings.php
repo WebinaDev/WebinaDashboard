@@ -202,6 +202,9 @@ final class Webino_Dashboard_AI_Content_Settings {
 				'custom_labels'     => array( 'enabled' => true, 'length' => 3, 'unit' => 'count' ),
 				'attributes'        => $sw,
 				'tags'              => $sw,
+				'categories'        => $sw,
+				'brands'            => $sw,
+				'image_seo'         => $sw,
 				'seo'               => $sw,
 			),
 			'product_cat'   => array(

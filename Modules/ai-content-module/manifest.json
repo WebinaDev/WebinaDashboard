@@ -1,7 +1,7 @@
 {
   "slug": "ai-content-module",
   "name": "AI Content",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "is_builtin": true,
   "bootstrap": "bootstrap.php",
   "settings": {

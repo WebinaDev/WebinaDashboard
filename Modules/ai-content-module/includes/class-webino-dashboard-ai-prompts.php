@@ -62,6 +62,8 @@ final class Webino_Dashboard_AI_Prompts {
 			'description'       => 'html-long-with-h2-h3',
 			'english_name'      => 'string',
 			'tags'              => array( 'string' ),
+			'categories'        => array( 'existing-product-category-name' ),
+			'brands'            => array( 'existing-product-brand-name' ),
 			'focus_keyword'     => 'string',
 			'seo'               => array(
 				'title'                => 'string',
@@ -325,8 +327,10 @@ final class Webino_Dashboard_AI_Prompts {
 			'research_notes'        => $ctx['research_notes'] ?? '',
 			'review_emojis'         => ! empty( $s['review_emojis'] ),
 			'length_rules'          => Webino_Dashboard_AI_Content_Settings::length_instructions( 'product' ),
-			'enabled_fields'        => array_keys( self::product_schema() ),
+			'enabled_fields'        => $ctx['selected_fields'] ?? array_keys( self::product_schema() ),
+			'selected_fields_rule'  => 'When selected_fields are provided, return only those fields. For image_seo use only provided attachment IDs and write accurate, concise alt, title, caption and description; do not infer unseen details.',
 			'do_not_generate'       => array( 'video_url', 'video_cover_url', 'initial_stock_quantity', 'prices', 'images' ),
+			'catalog_rules'         => 'Suggest categories and brands by their existing exact names only. Do not guess facts, attributes or a brand from uncertain evidence. Preserve all existing variation attributes. Use verified related product URLs for contextual internal links and supplied gallery URLs for relevant images. Never invent URLs.',
 		);
 		if ( ! empty( $ctx['coffee'] ) && Webino_Dashboard_AI_Content_Settings::coffee_enabled() ) {
 			$out['coffee_task']         = self::entity_instructions( 'coffee' );

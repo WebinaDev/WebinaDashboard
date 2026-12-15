@@ -7,6 +7,7 @@ export type AiOverview = {
   jobs_cost_toman?: number
   calendar_upcoming: number
   incomplete_products: number
+  incomplete_has_more?: boolean
   sample_incomplete: { id: number; name: string; missing: string[] }[]
   settings: AiSettings
   module_enabled: boolean
@@ -344,17 +345,22 @@ export function fetchAiPages(page = 1, search = '') {
   )
 }
 
-export function fetchIncompleteProducts(limit = 50) {
-  return apiFetch<{ items: { id: number; name: string; missing: string[] }[]; total: number }>(
-    `ai-content/products/incomplete?limit=${limit}`,
+export function fetchIncompleteProducts(limit = 50, filters: { category?: number; brand?: number; stock?: string; search?: string; cursor?: number } = {}) {
+  const params = new URLSearchParams({ limit: String(limit), cursor: String(filters.cursor ?? 0) })
+  if (filters.category) params.set('category', String(filters.category))
+  if (filters.brand) params.set('brand', String(filters.brand))
+  if (filters.stock) params.set('stock', filters.stock)
+  if (filters.search) params.set('search', filters.search)
+  return apiFetch<{ items: { id: number; name: string; missing: string[] }[]; total: number; has_more: boolean; next_cursor: number; criteria: string[]; scanned: number }>(
+    `ai-content/products/incomplete?${params.toString()}`,
   )
 }
 
-export function fillProductsBatch(ids?: number[]) {
+export function fillProductsBatch(ids?: number[], fields?: string[]) {
   return apiFetch<{ ok: boolean; job_ids: number[]; count: number }>('ai-content/products/fill-batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(ids ? { ids } : {}),
+    body: JSON.stringify({ ...(ids ? { ids } : {}), ...(fields ? { fields } : {}) }),
   })
 }
 
@@ -472,11 +478,11 @@ export function applyCategorySuggestions(kind: 'blog' | 'product') {
   })
 }
 
-export function fillTermsBatch(taxonomy: 'product_cat' | 'product_brand' | 'category', ids?: number[]) {
+export function fillTermsBatch(taxonomy: 'product_cat' | 'product_brand' | 'category', ids?: number[], fields?: string[]) {
   return apiFetch<{ ok: boolean; count: number }>('ai-content/terms/fill-batch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ taxonomy, ids }),
+    body: JSON.stringify({ taxonomy, ids, fields }),
   })
 }
 

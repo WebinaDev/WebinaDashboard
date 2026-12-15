@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Name:       Webino Dashboard
- * Plugin URI:        https://webinaagency.ir
- * Description:       Standalone customer dashboard at /dashboard (SPA), separate from wp-admin.
- * Version:           0.10.7
- * Author:            Webina
- * Author URI:        https://webinaagency.ir
+ * Plugin Name:       وبینو وان | داشبورد هوشمند مدیریت وردپرس و فروشگاه ووکامرس
+ * Plugin URI:        https://webina.dev
+ * Description:       webinoone — داشبورد هوشمند مدیریت وردپرس و فروشگاه ووکامرس.
+ * Version:           0.10.12
+ * Author:            Webina Agency
+ * Author URI:        https://webina.dev
  * Text Domain:       webino-dashboard
  * Domain Path:       /languages
  * Requires at least: 6.1
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBINO_DASHBOARD_VERSION', '0.10.7' );
+define( 'WEBINO_DASHBOARD_VERSION', '0.10.12' );
 define( 'WEBINO_DASHBOARD_FILE', __FILE__ );
 define( 'WEBINO_DASHBOARD_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBINO_DASHBOARD_URL', plugin_dir_url( __FILE__ ) );

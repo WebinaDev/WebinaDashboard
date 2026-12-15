@@ -33,6 +33,7 @@ type AiGenerateButtonProps = {
   size?: 'default' | 'sm' | 'lg' | 'icon'
   variant?: 'default' | 'outline' | 'secondary' | 'ghost'
   className?: string
+  confirmMessage?: string
 }
 
 const POLL_MS = 2_000
@@ -50,6 +51,7 @@ export function AiGenerateButton({
   size = 'sm',
   variant = 'outline',
   className,
+  confirmMessage,
 }: AiGenerateButtonProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -177,7 +179,10 @@ export function AiGenerateButton({
         variant={variant}
         className={className}
         disabled={busy || (type !== 'blog' && !id)}
-        onClick={() => void mut.mutateAsync()}
+        onClick={() => {
+          if (confirmMessage && !window.confirm(confirmMessage)) return
+          void mut.mutateAsync()
+        }}
       >
         <Sparkles className="me-1 size-4" />
         {busy ? t('aiContent.generating') : t('aiContent.generate')}

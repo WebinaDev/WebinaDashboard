@@ -16,6 +16,8 @@ final class Webino_Dashboard_WNC_Loader {
 
 	const STANDALONE_PLUGIN = 'WebinaConnector/webinaconnector.php';
 	const STANDALONE_PLUGIN_ALT = 'webinaconnector/webinaconnector.php';
+	const PEYVANDO_PLUGIN = 'Peyvando/peyvando.php';
+	const PEYVANDO_PLUGIN_ALT = 'peyvando/peyvando.php';
 
 	/**
 	 * @return void
@@ -49,7 +51,7 @@ final class Webino_Dashboard_WNC_Loader {
 		if ( ! function_exists( 'is_plugin_active' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
-		return is_plugin_active( self::STANDALONE_PLUGIN ) || is_plugin_active( self::STANDALONE_PLUGIN_ALT );
+		return is_plugin_active( self::STANDALONE_PLUGIN ) || is_plugin_active( self::STANDALONE_PLUGIN_ALT ) || is_plugin_active( self::PEYVANDO_PLUGIN ) || is_plugin_active( self::PEYVANDO_PLUGIN_ALT );
 	}
 
 	/**

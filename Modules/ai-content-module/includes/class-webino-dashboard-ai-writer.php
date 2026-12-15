@@ -13,6 +13,39 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Writers for product, post, and taxonomy terms.
  */
 final class Webino_Dashboard_AI_Writer {
+	public static function product_image_ids( $product ) {
+		$ids = array_merge( array( (int) $product->get_image_id() ), (array) $product->get_gallery_image_ids() );
+		$content = (string) $product->get_description( 'edit' ) . ' ' . (string) $product->get_short_description( 'edit' );
+		if ( preg_match_all( '/\bwp-image-(\d+)\b/i', $content, $matches ) ) {
+			$ids = array_merge( $ids, $matches[1] );
+		}
+		if ( function_exists( 'attachment_url_to_postid' ) && preg_match_all( '/<img\b[^>]*\bsrc\s*=\s*["\x27]([^"\x27]+)["\x27]/i', $content, $matches ) ) {
+			foreach ( $matches[1] as $url ) {
+				$ids[] = attachment_url_to_postid( html_entity_decode( $url, ENT_QUOTES, 'UTF-8' ) );
+			}
+		}
+		return array_values( array_unique( array_filter( array_map( 'absint', $ids ) ) ) );
+	}
+
+	private static function update_content_image_alts( $html, $alts ) {
+		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) || ! $alts ) {
+			return $html;
+		}
+		$processor = new WP_HTML_Tag_Processor( $html );
+		while ( $processor->next_tag( 'img' ) ) {
+			$attachment_id = 0;
+			$classes = (string) $processor->get_attribute( 'class' );
+			if ( preg_match( '/\bwp-image-(\d+)\b/i', $classes, $match ) ) {
+				$attachment_id = (int) $match[1];
+			} elseif ( function_exists( 'attachment_url_to_postid' ) ) {
+				$attachment_id = (int) attachment_url_to_postid( (string) $processor->get_attribute( 'src' ) );
+			}
+			if ( isset( $alts[ $attachment_id ] ) ) {
+				$processor->set_attribute( 'alt', $alts[ $attachment_id ] );
+			}
+		}
+		return $processor->get_updated_html();
+	}
 
 	/**
 	 * @param int                 $product_id Product ID.
@@ -29,9 +62,14 @@ final class Webino_Dashboard_AI_Writer {
 			return new WP_Error( 'not_found', __( 'Product not found.', 'webino-dashboard' ) );
 		}
 
-		$on     = static function ( $field ) {
-			return Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', $field );
+		$selected = isset( $opts['fields'] ) && is_array( $opts['fields'] ) ? $opts['fields'] : null;
+		$on     = static function ( $field ) use ( $selected ) {
+			return ( null === $selected || in_array( $field, $selected, true ) ) && Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', $field );
 		};
+		$allowed_images = $on( 'image_seo' ) && ! empty( $data['image_seo'] ) ? self::product_image_ids( $p ) : array();
+		if ( isset( $opts['image_ids'] ) && is_array( $opts['image_ids'] ) ) {
+			$allowed_images = array_values( array_intersect( $allowed_images, array_map( 'intval', $opts['image_ids'] ) ) );
+		}
 		$name   = $on( 'name' ) ? sanitize_text_field( (string) ( $data['name'] ?? $p->get_name() ) ) : $p->get_name();
 		$short  = $on( 'short_description' ) ? (string) ( $data['short_description'] ?? '' ) : '';
 		$desc   = $on( 'description' ) ? (string) ( $data['description'] ?? '' ) : '';
@@ -66,11 +104,44 @@ final class Webino_Dashboard_AI_Writer {
 			$p->set_short_description( wp_kses_post( $short ) );
 		}
 		if ( $desc ) {
-			$p->set_description( wp_kses_post( $desc ) );
+			$desc = wp_kses_post( $desc );
+			$related_links = isset( $opts['related_links'] ) && is_array( $opts['related_links'] ) ? $opts['related_links'] : array();
+			$has_related_link = false;
+			foreach ( $related_links as $related ) {
+				if ( ! empty( $related['url'] ) && false !== strpos( $desc, (string) $related['url'] ) ) {
+					$has_related_link = true;
+					break;
+				}
+			}
+			if ( ! $has_related_link && ! empty( $related_links[0]['url'] ) && ! empty( $related_links[0]['name'] ) ) {
+				$desc .= '<p><a href="' . esc_url( (string) $related_links[0]['url'] ) . '">' . esc_html( (string) $related_links[0]['name'] ) . '</a></p>';
+			}
+			$gallery_ids = isset( $opts['gallery_ids'] ) && is_array( $opts['gallery_ids'] ) ? $opts['gallery_ids'] : array();
+			$offset = 0;
+			foreach ( $gallery_ids as $gallery_id ) {
+				$image_url = wp_get_attachment_image_url( (int) $gallery_id, 'large' );
+				if ( ! $image_url || false !== strpos( $desc, $image_url ) ) {
+					continue;
+				}
+				$image = wp_get_attachment_image( (int) $gallery_id, 'large', false, array( 'loading' => 'lazy' ) );
+				if ( ! $image ) {
+					continue;
+				}
+				$figure = '<figure class="wp-block-image">' . $image . '</figure>';
+				$position = strpos( $desc, '</p>', $offset );
+				if ( false === $position ) {
+					$desc .= $figure;
+				} else {
+					$position += 4;
+					$desc = substr_replace( $desc, $figure, $position, 0 );
+					$offset = $position + strlen( $figure );
+				}
+			}
+			$p->set_description( $desc );
 		}
 
 		$status = ! empty( $opts['publish'] ) ? (string) ( $opts['status'] ?? 'draft' ) : 'draft';
-		if ( in_array( $status, array( 'draft', 'publish', 'pending' ), true ) && ! empty( $opts['set_status'] ) ) {
+		if ( null === $selected && in_array( $status, array( 'draft', 'publish', 'pending' ), true ) && ! empty( $opts['set_status'] ) ) {
 			$p->set_status( $status );
 		}
 
@@ -82,9 +153,14 @@ final class Webino_Dashboard_AI_Writer {
 		if ( class_exists( 'Webino_Dashboard_REST', false ) ) {
 			if ( $seo ) {
 				Webino_Dashboard_REST::apply_product_seo( $p, $seo );
+				foreach ( array( 'title' => '_yoast_wpseo_title', 'description' => '_yoast_wpseo_metadesc', 'focus_keyword' => '_yoast_wpseo_focuskw' ) as $key => $meta_key ) {
+					if ( ! empty( $seo[ $key ] ) ) {
+						$p->update_meta_data( $meta_key, sanitize_text_field( (string) $seo[ $key ] ) );
+					}
+				}
 			}
 			$ishop = array();
-			if ( $english ) {
+			if ( $on( 'english_name' ) && $english ) {
 				$ishop['english_name'] = $english;
 			}
 			if ( $on( 'ai_review_summary' ) && ! empty( $data['ai_review_summary'] ) ) {
@@ -108,6 +184,9 @@ final class Webino_Dashboard_AI_Writer {
 		if ( $on( 'tags' ) && ! empty( $data['tags'] ) && is_array( $data['tags'] ) ) {
 			$tag_ids = array();
 			foreach ( $data['tags'] as $tag_name ) {
+				if ( ! is_string( $tag_name ) || '' === trim( $tag_name ) ) {
+					continue;
+				}
 				$term = term_exists( (string) $tag_name, 'product_tag' );
 				if ( ! $term ) {
 					$term = wp_insert_term( sanitize_text_field( (string) $tag_name ), 'product_tag' );
@@ -117,12 +196,26 @@ final class Webino_Dashboard_AI_Writer {
 				}
 			}
 			if ( $tag_ids ) {
-				$p->set_tag_ids( $tag_ids );
+				$p->set_tag_ids( array_values( array_unique( array_merge( $p->get_tag_ids(), $tag_ids ) ) ) );
 			}
 		}
 
+		if ( $on( 'categories' ) && ! empty( $data['categories'] ) && is_array( $data['categories'] ) ) {
+			$category_ids = $p->get_category_ids();
+			foreach ( $data['categories'] as $category ) {
+				if ( ! is_string( $category ) || '' === trim( $category ) ) {
+					continue;
+				}
+				$term = get_term_by( 'name', sanitize_text_field( (string) $category ), 'product_cat' );
+				if ( $term && ! is_wp_error( $term ) ) {
+					$category_ids[] = (int) $term->term_id;
+				}
+			}
+			$p->set_category_ids( array_values( array_unique( $category_ids ) ) );
+		}
+
 		$related_ids = isset( $opts['related_ids'] ) && is_array( $opts['related_ids'] ) ? array_values( array_filter( array_map( 'intval', $opts['related_ids'] ) ) ) : array();
-		if ( $related_ids ) {
+		if ( $related_ids && null === $selected && $on( 'description' ) ) {
 			$picked = array();
 			if ( ! empty( $data['related_product_ids'] ) && is_array( $data['related_product_ids'] ) ) {
 				$wanted = array_map( 'intval', $data['related_product_ids'] );
@@ -135,7 +228,60 @@ final class Webino_Dashboard_AI_Writer {
 			$p->set_upsell_ids( $picked ? $picked : $related_ids );
 		}
 
-		$p->save();
+		if ( null === $selected || array_diff( $selected, array( 'image_seo' ) ) ) {
+			$p->save();
+		}
+
+		if ( null !== $selected && $on( 'image_seo' ) && ! empty( $data['image_seo'] ) && is_array( $data['image_seo'] ) ) {
+			$image_alts = array();
+			foreach ( $data['image_seo'] as $image ) {
+				if ( ! is_array( $image ) || empty( $image['id'] ) || ! in_array( (int) $image['id'], $allowed_images, true ) ) {
+					continue;
+				}
+				$image_id = (int) $image['id'];
+				if ( ! empty( $image['alt'] ) && is_string( $image['alt'] ) ) {
+					$image_alts[ $image_id ] = sanitize_text_field( $image['alt'] );
+					update_post_meta( $image_id, '_wp_attachment_image_alt', $image_alts[ $image_id ] );
+				}
+				$update = array( 'ID' => $image_id );
+				foreach ( array( 'title' => 'post_title', 'caption' => 'post_excerpt', 'description' => 'post_content' ) as $key => $column ) {
+					if ( ! empty( $image[ $key ] ) && is_string( $image[ $key ] ) ) {
+						$update[ $column ] = sanitize_text_field( $image[ $key ] );
+					}
+				}
+				if ( count( $update ) > 1 ) {
+					$result = wp_update_post( $update, true );
+					if ( is_wp_error( $result ) ) {
+						return $result;
+					}
+				}
+			}
+			$description = (string) $p->get_description( 'edit' );
+			$short_description = (string) $p->get_short_description( 'edit' );
+			$new_description = self::update_content_image_alts( $description, $image_alts );
+			$new_short = self::update_content_image_alts( $short_description, $image_alts );
+			if ( $new_description !== $description || $new_short !== $short_description ) {
+				$p->set_description( $new_description );
+				$p->set_short_description( $new_short );
+				$p->save();
+			}
+		}
+
+		if ( $on( 'brands' ) && taxonomy_exists( 'product_brand' ) && ! empty( $data['brands'] ) && is_array( $data['brands'] ) ) {
+			$brand_ids = array();
+			foreach ( $data['brands'] as $brand ) {
+				if ( ! is_string( $brand ) || '' === trim( $brand ) ) {
+					continue;
+				}
+				$term = get_term_by( 'name', sanitize_text_field( (string) $brand ), 'product_brand' );
+				if ( $term && ! is_wp_error( $term ) ) {
+					$brand_ids[] = (int) $term->term_id;
+				}
+			}
+			if ( $brand_ids ) {
+				wp_set_object_terms( (int) $product_id, $brand_ids, 'product_brand', true );
+			}
+		}
 
 		if ( $old_path && class_exists( 'Webino_Dashboard_Product_Slugs', false ) ) {
 			$new_url = get_permalink( (int) $product_id );
@@ -144,13 +290,15 @@ final class Webino_Dashboard_AI_Writer {
 			}
 		}
 
-		$coffee = self::apply_coffee_profile( (int) $product_id, $data );
+		$coffee = null === $selected ? self::apply_coffee_profile( (int) $product_id, $data ) : true;
 		if ( is_wp_error( $coffee ) ) {
 			return $coffee;
 		}
 
 		$focus = (string) ( $seo['focus_keyword'] ?? '' );
-		Webino_Dashboard_AI_Seo_Gate::record_run( 'product', (int) $product_id, $focus, $name, $desc );
+		if ( $on( 'seo' ) || $on( 'description' ) ) {
+			Webino_Dashboard_AI_Seo_Gate::record_run( 'product', (int) $product_id, $focus, $name, $desc );
+		}
 
 		return true;
 	}
@@ -161,6 +309,9 @@ final class Webino_Dashboard_AI_Writer {
 	 * @return int|WP_Error Post ID.
 	 */
 	public static function create_or_update_post( $data, $opts = array() ) {
+		if ( isset( $opts['fields'] ) && is_array( $opts['fields'] ) && ! empty( $opts['post_id'] ) ) {
+			return self::apply_selected_post( (int) $opts['post_id'], $data, $opts['fields'] );
+		}
 		$on      = static function ( $field ) {
 			return Webino_Dashboard_AI_Content_Settings::field_enabled( 'blog', $field );
 		};
@@ -256,13 +407,42 @@ final class Webino_Dashboard_AI_Writer {
 		return $post_id;
 	}
 
+	private static function apply_selected_post( $post_id, $data, $fields ) {
+		$args = array( 'ID' => $post_id );
+		foreach ( array( 'title' => 'post_title', 'excerpt' => 'post_excerpt', 'content' => 'post_content', 'slug' => 'post_name' ) as $key => $column ) {
+			if ( ! in_array( $key, $fields, true ) || empty( $data[ $key ] ) || ! is_string( $data[ $key ] ) || ! Webino_Dashboard_AI_Content_Settings::field_enabled( 'blog', $key ) ) {
+				continue;
+			}
+			$args[ $column ] = 'content' === $key ? wp_kses_post( $data[ $key ] ) : ( 'slug' === $key ? self::normalize_slug( $data[ $key ] ) : sanitize_text_field( $data[ $key ] ) );
+		}
+		if ( count( $args ) > 1 ) {
+			$result = wp_update_post( $args, true );
+			if ( is_wp_error( $result ) ) { return $result; }
+		}
+		if ( in_array( 'tags', $fields, true ) && ! empty( $data['tags'] ) && is_array( $data['tags'] ) && Webino_Dashboard_AI_Content_Settings::field_enabled( 'blog', 'tags' ) ) {
+			wp_set_post_tags( $post_id, array_map( 'sanitize_text_field', $data['tags'] ), true );
+		}
+		if ( in_array( 'category_names', $fields, true ) && ! empty( $data['category_names'] ) && is_array( $data['category_names'] ) ) {
+			$ids = array();
+			foreach ( $data['category_names'] as $name ) {
+				$term = is_string( $name ) ? term_exists( sanitize_text_field( $name ), 'category' ) : null;
+				if ( $term && ! is_wp_error( $term ) ) { $ids[] = (int) ( is_array( $term ) ? $term['term_id'] : $term ); }
+			}
+			if ( $ids ) { wp_set_post_categories( $post_id, $ids, true ); }
+		}
+		if ( in_array( 'seo', $fields, true ) && ! empty( $data['seo'] ) && is_array( $data['seo'] ) && Webino_Dashboard_AI_Content_Settings::field_enabled( 'blog', 'seo' ) ) {
+			self::apply_post_seo( $post_id, array_intersect_key( $data['seo'], array_flip( array( 'title', 'description', 'focus_keyword' ) ) ) );
+		}
+		return $post_id;
+	}
+
 	/**
 	 * @param int                 $term_id Term ID.
 	 * @param string              $taxonomy Taxonomy.
 	 * @param array<string,mixed> $data Data.
 	 * @return true|WP_Error
 	 */
-	public static function apply_term( $term_id, $taxonomy, $data ) {
+	public static function apply_term( $term_id, $taxonomy, $data, $fields = null ) {
 		$term_id  = (int) $term_id;
 		$taxonomy = sanitize_key( $taxonomy );
 		$term     = get_term( $term_id, $taxonomy );
@@ -272,14 +452,14 @@ final class Webino_Dashboard_AI_Writer {
 
 		$entity = Webino_Dashboard_AI_Content_Settings::entity_for_type( $taxonomy );
 		$desc   = '';
-		if ( Webino_Dashboard_AI_Content_Settings::field_enabled( $entity, 'description' ) ) {
+		if ( ( null === $fields || in_array( 'description', $fields, true ) ) && Webino_Dashboard_AI_Content_Settings::field_enabled( $entity, 'description' ) ) {
 			$desc = wp_kses_post( (string) ( $data['description'] ?? '' ) );
 			if ( $desc ) {
 				wp_update_term( $term_id, $taxonomy, array( 'description' => $desc ) );
 			}
 		}
 
-		if ( Webino_Dashboard_AI_Content_Settings::field_enabled( $entity, 'seo' ) ) {
+		if ( ( null === $fields || in_array( 'seo', $fields, true ) ) && Webino_Dashboard_AI_Content_Settings::field_enabled( $entity, 'seo' ) ) {
 			$seo = self::normalize_seo( $data, 'collectionpage', $term->name );
 			self::apply_term_seo( $term_id, $seo );
 		} else {
@@ -314,6 +494,11 @@ final class Webino_Dashboard_AI_Writer {
 			'schema_type'          => 'rank_math_rich_snippet',
 		);
 		foreach ( $map as $key => $meta ) {
+			if ( array_key_exists( $key, $seo ) ) {
+				update_post_meta( (int) $post_id, $meta, sanitize_text_field( (string) $seo[ $key ] ) );
+			}
+		}
+		foreach ( array( 'title' => '_yoast_wpseo_title', 'description' => '_yoast_wpseo_metadesc', 'focus_keyword' => '_yoast_wpseo_focuskw' ) as $key => $meta ) {
 			if ( array_key_exists( $key, $seo ) ) {
 				update_post_meta( (int) $post_id, $meta, sanitize_text_field( (string) $seo[ $key ] ) );
 			}
@@ -560,7 +745,7 @@ final class Webino_Dashboard_AI_Writer {
 	 * @return void
 	 */
 	private static function apply_product_attributes( $p, $attrs, $opts ) {
-		$objects   = array();
+		$objects   = $p->get_attributes();
 		$template  = isset( $opts['attribute_ids'] ) && is_array( $opts['attribute_ids'] ) ? array_map( 'intval', $opts['attribute_ids'] ) : array();
 		$by_label  = array();
 
@@ -573,7 +758,7 @@ final class Webino_Dashboard_AI_Writer {
 			if ( '' === $label || ! $options ) {
 				continue;
 			}
-			$by_label[ mb_strtolower( $label ) ] = $options;
+			$by_label[ mb_strtolower( $label ) ] = array( 'label' => $label, 'options' => $options );
 		}
 
 		if ( $template ) {
@@ -588,11 +773,24 @@ final class Webino_Dashboard_AI_Writer {
 				}
 				$label = (string) $attr->name;
 				$key   = mb_strtolower( $label );
-				$optsv = $by_label[ $key ] ?? array();
+				$optsv = $by_label[ $key ]['options'] ?? array();
 				if ( ! $optsv ) {
 					continue;
 				}
 				$taxonomy = wc_attribute_taxonomy_name_by_id( $attr_id );
+				$existing = null;
+				foreach ( $objects as $candidate ) {
+					if ( $candidate instanceof WC_Product_Attribute && $candidate->get_name() === $taxonomy ) {
+						$existing = $candidate;
+						break;
+					}
+				}
+				if ( $existing ) {
+					if ( ! $existing->get_variation() ) {
+						$existing->set_options( array_values( array_unique( array_merge( $existing->get_options(), $optsv ), SORT_REGULAR ) ) );
+					}
+					continue;
+				}
 				foreach ( $optsv as $opt_name ) {
 					if ( ! term_exists( $opt_name, $taxonomy ) ) {
 						wp_insert_term( $opt_name, $taxonomy );
@@ -607,7 +805,26 @@ final class Webino_Dashboard_AI_Writer {
 				$objects[] = $attribute;
 			}
 		} else {
-			foreach ( $by_label as $label => $optsv ) {
+			foreach ( $by_label as $key => $row ) {
+				$label = $row['label'];
+				$optsv = $row['options'];
+				$existing = null;
+				foreach ( $objects as $candidate ) {
+					if ( ! $candidate instanceof WC_Product_Attribute ) {
+						continue;
+					}
+					$name = $candidate->is_taxonomy() ? wc_attribute_label( $candidate->get_name() ) : $candidate->get_name();
+					if ( mb_strtolower( $name ) === $key ) {
+						$existing = $candidate;
+						break;
+					}
+				}
+				if ( $existing ) {
+					if ( ! $existing->get_variation() ) {
+						$existing->set_options( array_values( array_unique( array_merge( $existing->get_options(), $optsv ), SORT_REGULAR ) ) );
+					}
+					continue;
+				}
 				$attribute = new WC_Product_Attribute();
 				$attribute->set_id( 0 );
 				$attribute->set_name( $label );

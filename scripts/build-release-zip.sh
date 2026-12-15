@@ -149,19 +149,23 @@ mkdir -p "$DIST"
 (
   cd "$STAGE"
   zip -rq "../webino-dashboard-${VERSION}.zip" "$PLUGIN_DIR" \
-    -x "*.DS_Store" "*__MACOSX*" "*.git*" "*node_modules*"
+    -x "*.DS_Store" "*__MACOSX*" "*.git*" "*node_modules*" "*/tests/*"
 )
 
 chmod -R u+w "$STAGE" 2>/dev/null || true
 rm -rf "$STAGE" 2>/dev/null || true
 
 # Sibling zip next to the plugin directory (WordPress upload convenience).
-SIBLING_ZIP="$(dirname "$ROOT")/webino-dashboard-${VERSION}.zip"
-cp -f "$ZIP" "$SIBLING_ZIP"
+if [[ "${WEBINO_RELEASE_NO_SIBLING:-0}" != "1" ]]; then
+  SIBLING_ZIP="$(dirname "$ROOT")/webino-dashboard-${VERSION}.zip"
+  cp -f "$ZIP" "$SIBLING_ZIP"
+fi
 
 echo ""
 echo "Created: $ZIP"
-echo "Sibling: $SIBLING_ZIP"
+if [[ -n "${SIBLING_ZIP:-}" ]]; then
+  echo "Sibling: $SIBLING_ZIP"
+fi
 echo "Upload steps (WordPress plugin zip):"
 echo "  1. Plugins → Add New → Upload Plugin → choose this zip"
 echo "     (or deactivate, delete WebinaDashboard/, upload/extract zip)"

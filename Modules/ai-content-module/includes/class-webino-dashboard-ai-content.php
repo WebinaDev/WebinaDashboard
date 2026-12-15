@@ -41,45 +41,75 @@ final class Webino_Dashboard_AI_Content {
 	 * @param int $limit Limit.
 	 * @return array{items:array,total:int}
 	 */
-	public static function incomplete_products( $limit = 50 ) {
+	public static function incomplete_products( $limit = 50, $filters = array() ) {
 		if ( ! function_exists( 'wc_get_products' ) ) {
-			return array( 'items' => array(), 'total' => 0 );
+			return new WP_Error( 'no_wc', __( 'WooCommerce is required.', 'webino-dashboard' ) );
 		}
-		$limit = max( 1, (int) $limit );
-		$ids   = wc_get_products(
-			array(
-				'limit'   => 500,
-				'status'  => array( 'publish', 'draft', 'pending' ),
-				'return'  => 'ids',
-				'orderby' => 'date',
-				'order'   => 'DESC',
-			)
-		);
+		$limit = min( 200, max( 1, (int) $limit ) );
+		$filters = is_array( $filters ) ? $filters : array();
+		$cursor = max( 0, (int) ( $filters['cursor'] ?? 0 ) );
+		$tax_query = array();
+		foreach ( array( 'category' => 'product_cat', 'brand' => 'product_brand' ) as $key => $taxonomy ) {
+			$term_id = (int) ( $filters[ $key ] ?? 0 );
+			if ( $term_id > 0 ) {
+				if ( ! taxonomy_exists( $taxonomy ) || ! term_exists( $term_id, $taxonomy ) ) {
+					return new WP_Error( 'invalid_filter', __( 'The selected product filter does not exist.', 'webino-dashboard' ), array( 'status' => 400 ) );
+				}
+				$tax_query[] = array( 'taxonomy' => $taxonomy, 'field' => 'term_id', 'terms' => array( $term_id ), 'include_children' => true );
+			}
+		}
+		$criteria = array();
+		foreach ( array( 'english_name', 'description', 'short_description', 'tags', 'categories', 'brands', 'seo', 'faqs', 'attributes' ) as $field ) {
+			if ( 'brands' === $field && ! taxonomy_exists( 'product_brand' ) ) { continue; }
+			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', $field ) ) { $criteria[] = $field; }
+		}
+		if ( ! $criteria ) { return array( 'items' => array(), 'total' => 0, 'has_more' => false, 'next_cursor' => $cursor, 'criteria' => array(), 'scanned' => 0 ); }
 		$items = array();
-		foreach ( (array) $ids as $id ) {
+		$scanned = 0;
+		$has_more = false;
+		$search = sanitize_text_field( (string) ( $filters['search'] ?? '' ) );
+		$stock = (string) ( $filters['stock'] ?? '' );
+		if ( ! in_array( $stock, array( '', 'instock', 'outofstock', 'onbackorder' ), true ) ) {
+			return new WP_Error( 'invalid_filter', __( 'Invalid stock filter.', 'webino-dashboard' ), array( 'status' => 400 ) );
+		}
+		while ( $scanned < 2000 && count( $items ) < $limit ) {
+			$args = array( 'post_type' => 'product', 'post_status' => array( 'publish', 'draft', 'pending', 'private', 'future' ), 'posts_per_page' => 100, 'offset' => $cursor, 'orderby' => 'ID', 'order' => 'ASC', 'fields' => 'ids', 'no_found_rows' => true, 's' => $search );
+			if ( $tax_query ) { $args['tax_query'] = $tax_query; }
+			$query = new WP_Query( $args );
+			$ids = $query->posts;
+			if ( ! $ids ) { $has_more = false; break; }
+			$has_more = count( $ids ) === 100;
+			foreach ( $ids as $index => $id ) {
+			++$cursor;
+			++$scanned;
+			if ( ! current_user_can( 'edit_post', (int) $id ) ) { continue; }
 			$p = wc_get_product( (int) $id );
-			if ( ! $p ) {
+			if ( ! $p || ( '' !== $stock && $p->get_stock_status() !== $stock ) ) {
 				continue;
 			}
-			$desc  = trim( wp_strip_all_tags( $p->get_description() ) );
-			$short = trim( wp_strip_all_tags( $p->get_short_description() ) );
-			$seo   = (string) get_post_meta( (int) $id, 'rank_math_focus_keyword', true );
+			$desc  = trim( wp_strip_all_tags( $p->get_description( 'edit' ) ) );
+			$short = trim( wp_strip_all_tags( $p->get_short_description( 'edit' ) ) );
+			$seo   = (string) get_post_meta( (int) $id, 'rank_math_focus_keyword', true ) ?: (string) get_post_meta( (int) $id, '_yoast_wpseo_focuskw', true );
 			$faqs  = get_post_meta( (int) $id, '_product_faqs', true );
 			$attrs = $p->get_attributes();
 			$missing = array();
-			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'description' ) && mb_strlen( $desc ) < 120 ) {
+			if ( in_array( 'english_name', $criteria, true ) && '' === trim( (string) get_post_meta( (int) $id, '_ishop_english_name', true ) ) ) { $missing[] = 'english_name'; }
+			if ( in_array( 'tags', $criteria, true ) && ! $p->get_tag_ids() ) { $missing[] = 'tags'; }
+			if ( in_array( 'categories', $criteria, true ) && ! $p->get_category_ids() ) { $missing[] = 'categories'; }
+			if ( in_array( 'brands', $criteria, true ) && ! has_term( '', 'product_brand', (int) $id ) ) { $missing[] = 'brands'; }
+			if ( in_array( 'description', $criteria, true ) && preg_match_all( '/./us', $desc ) < 120 ) {
 				$missing[] = 'description';
 			}
-			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'short_description' ) && mb_strlen( $short ) < 20 ) {
+			if ( in_array( 'short_description', $criteria, true ) && preg_match_all( '/./us', $short ) < 20 ) {
 				$missing[] = 'short_description';
 			}
-			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'seo' ) && '' === $seo ) {
+			if ( in_array( 'seo', $criteria, true ) && '' === $seo ) {
 				$missing[] = 'seo';
 			}
-			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'faqs' ) && ( ! is_array( $faqs ) || ! $faqs ) ) {
+			if ( in_array( 'faqs', $criteria, true ) && ( ! is_array( $faqs ) || ! $faqs ) ) {
 				$missing[] = 'faqs';
 			}
-			if ( Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'attributes' ) && ! $attrs ) {
+			if ( in_array( 'attributes', $criteria, true ) && ! $attrs ) {
 				$missing[] = 'attributes';
 			}
 			if ( ! $missing ) {
@@ -91,24 +121,19 @@ final class Webino_Dashboard_AI_Content {
 				'status'  => $p->get_status(),
 				'missing' => $missing,
 			);
-		}
-
-		usort(
-			$items,
-			static function ( $a, $b ) {
-				$ca = count( $a['missing'] );
-				$cb = count( $b['missing'] );
-				if ( $ca !== $cb ) {
-					return $cb - $ca;
-				}
-				return (int) $a['id'] - (int) $b['id'];
+			if ( count( $items ) >= $limit ) {
+				$has_more = $index < count( $ids ) - 1 || $has_more;
+				break;
 			}
-		);
-
-		$total = count( $items );
+			}
+		}
 		return array(
-			'items' => array_slice( $items, 0, $limit ),
-			'total' => $total,
+			'items' => $items,
+			'total' => count( $items ),
+			'has_more' => $has_more,
+			'next_cursor' => $cursor,
+			'criteria' => $criteria,
+			'scanned' => $scanned,
 		);
 	}
 
@@ -137,6 +162,7 @@ final class Webino_Dashboard_AI_Content {
 
 		$settings = Webino_Dashboard_AI_Content_Settings::get_public();
 		$incomplete = self::incomplete_products( 5 );
+		if ( is_wp_error( $incomplete ) ) { $incomplete = array( 'items' => array(), 'total' => 0, 'has_more' => false ); }
 
 		return array(
 			'jobs_pending'        => $pending,
@@ -145,6 +171,7 @@ final class Webino_Dashboard_AI_Content {
 			'jobs_cost_toman'     => $spend,
 			'calendar_upcoming'   => $planned,
 			'incomplete_products' => $incomplete['total'],
+			'incomplete_has_more' => $incomplete['has_more'],
 			'sample_incomplete'   => $incomplete['items'],
 			'settings'            => $settings,
 			'module_enabled'      => self::is_enabled(),

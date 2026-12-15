@@ -39,6 +39,7 @@ class Webino_Dashboard_Rewrite {
 	 */
 	public function parse_dashboard_request( $wp ) {
 		if ( ! empty( $wp->query_vars['webino_dashboard'] ) ) {
+			unset( $wp->query_vars['error'] );
 			return;
 		}
 
@@ -48,12 +49,14 @@ class Webino_Dashboard_Rewrite {
 		}
 
 		if ( 'dashboard' === $relative ) {
+			unset( $wp->query_vars['error'], $wp->query_vars['pagename'], $wp->query_vars['page_id'], $wp->query_vars['name'] );
 			$wp->query_vars['webino_dashboard'] = '1';
 			$wp->query_vars['wd_path']          = '';
 			return;
 		}
 
 		if ( 0 === strpos( $relative, 'dashboard/' ) ) {
+			unset( $wp->query_vars['error'], $wp->query_vars['pagename'], $wp->query_vars['page_id'], $wp->query_vars['name'] );
 			$wp->query_vars['webino_dashboard'] = '1';
 			$wp->query_vars['wd_path']          = substr( $relative, strlen( 'dashboard/' ) );
 		}
@@ -79,6 +82,8 @@ class Webino_Dashboard_Rewrite {
 				$path = substr( $path, strlen( $home_path ) + 1 );
 			} elseif ( $path === $home_path ) {
 				$path = '';
+			} else {
+				return null;
 			}
 		}
 
@@ -119,12 +124,12 @@ class Webino_Dashboard_Rewrite {
 	 * serving the cached 404 forever — the dashboard looks "broken after deploy".
 	 * Dashboard requests are SPA routes, so they must never be flagged as 404.
 	 *
-	 * @param bool $is_404 Whether WordPress currently considers the request a 404.
+	 * @param bool $preempt Whether WordPress should skip default status handling.
 	 * @return bool
 	 */
-	public function clear_dashboard_404( $is_404 ) {
-		if ( ! $is_404 || is_admin() || ! $this->is_dashboard_request() ) {
-			return $is_404;
+	public function clear_dashboard_404( $preempt ) {
+		if ( is_admin() || ! $this->is_dashboard_request() ) {
+			return $preempt;
 		}
 
 		global $wp_query;
@@ -137,7 +142,25 @@ class Webino_Dashboard_Rewrite {
 		}
 		nocache_headers();
 
-		return false;
+		return true;
+	}
+
+	public function prepare_dashboard_query() {
+		if ( is_admin() || ! $this->is_dashboard_request() ) {
+			return;
+		}
+		global $wp_query;
+		if ( $wp_query instanceof WP_Query ) {
+			$relative = $this->request_path_relative_to_home();
+			if ( 'dashboard' === $relative || ( is_string( $relative ) && 0 === strpos( $relative, 'dashboard/' ) ) ) {
+				$wp_query->set( 'webino_dashboard', '1' );
+				$wp_query->set( 'wd_path', 'dashboard' === $relative ? '' : substr( $relative, strlen( 'dashboard/' ) ) );
+			}
+			$wp_query->is_home = false;
+			$wp_query->is_archive = false;
+			$wp_query->is_posts_page = false;
+			$wp_query->is_404 = false;
+		}
 	}
 
 	/**
@@ -146,7 +169,11 @@ class Webino_Dashboard_Rewrite {
 	 * @return bool
 	 */
 	public function is_dashboard_request() {
-		return (bool) get_query_var( 'webino_dashboard' );
+		if ( get_query_var( 'webino_dashboard' ) ) {
+			return true;
+		}
+		$relative = $this->request_path_relative_to_home();
+		return 'dashboard' === $relative || ( is_string( $relative ) && 0 === strpos( $relative, 'dashboard/' ) );
 	}
 
 	/**

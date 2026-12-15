@@ -425,8 +425,9 @@ export default function ProductEditorPage() {
               <AiGenerateButton
                 type="product"
                 id={form.id}
+                confirmMessage={t('aiContent.productGenerateConfirm')}
                 onDone={() => {
-                  void form.productQ.refetch()
+                  void form.refreshAfterAi().catch(() => toast.error(t('aiContent.productRefreshFailed')))
                 }}
               />
             ) : null}

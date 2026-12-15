@@ -964,6 +964,9 @@ final class Webino_Dashboard_AI_Queue {
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
 		}
+		if ( ! empty( $payload['seo_only'] ) ) {
+			return self::job_page_seo( $page_id, $payload );
+		}
 		$el = Webino_Dashboard_AI_Elementor::assert_available();
 		if ( is_wp_error( $el ) ) {
 			return $el;
@@ -1129,6 +1132,55 @@ final class Webino_Dashboard_AI_Queue {
 		);
 	}
 
+	private static function job_page_seo( $page_id, $payload ) {
+		$editor_id = (int) ( $payload['seo_editor_id'] ?? 0 );
+		if ( $editor_id <= 0 || ! user_can( $editor_id, 'edit_post', (int) $page_id ) ) {
+			return new WP_Error( 'forbidden', __( 'You cannot edit this page.', 'webino-dashboard' ) );
+		}
+		$post = get_post( (int) $page_id );
+		if ( ! $post || 'page' !== $post->post_type ) {
+			return new WP_Error( 'not_found', __( 'Page not found.', 'webino-dashboard' ) );
+		}
+		$fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array();
+		$schema = array_intersect_key( array( 'title' => 'string', 'description' => 'string', 'focus_keyword' => 'string' ), array_flip( $fields ) );
+		if ( ! $schema || count( $schema ) !== count( array_unique( $fields ) ) ) {
+			return new WP_Error( 'invalid_fields', __( 'Select valid SEO fields.', 'webino-dashboard' ) );
+		}
+		$context = array(
+			'title' => $post->post_title,
+			'excerpt' => $post->post_excerpt,
+			'content' => wp_html_excerpt( wp_strip_all_tags( strip_shortcodes( $post->post_content ) ), 12000, '' ),
+			'url' => get_permalink( $post ),
+		);
+		self::set_phase( 'provider' );
+		$result = Webino_Dashboard_AI_Providers::complete(
+			Webino_Dashboard_AI_Prompts::system_rules(),
+			'Create only the requested SEO metadata for this existing page. Use only facts supported by the provided page. Do not invent claims. Return empty values if context is insufficient. Page: ' . wp_json_encode( $context, JSON_UNESCAPED_UNICODE ),
+			$schema
+		);
+		self::remember_usage( $result );
+		if ( empty( $result['ok'] ) ) {
+			return new WP_Error( 'ai_provider', (string) ( $result['error'] ?? 'fail' ) );
+		}
+		$seo = array();
+		foreach ( $schema as $key => $shape ) {
+			$value = $result['data'][ $key ] ?? '';
+			if ( is_string( $value ) && '' !== trim( $value ) ) {
+				$seo[ $key ] = sanitize_text_field( $value );
+			}
+		}
+		if ( ! $seo ) {
+			return new WP_Error( 'ai_empty', __( 'The AI did not return any selected fields.', 'webino-dashboard' ) );
+		}
+		$stop = self::abort_if_cancelled();
+		if ( is_wp_error( $stop ) ) {
+			return $stop;
+		}
+		self::set_phase( 'writing' );
+		Webino_Dashboard_AI_Writer::apply_post_seo( (int) $page_id, $seo );
+		return array( 'provider' => $result['provider'] ?? '', 'tokens_in' => $result['tokens_in'] ?? 0, 'tokens_out' => $result['tokens_out'] ?? 0, 'summary' => 'Page #' . (int) $page_id . ' SEO updated', 'page_id' => (int) $page_id );
+	}
+
 	/**
 	 * @param int                 $product_id Product.
 	 * @param array<string,mixed> $payload Payload.
@@ -1146,6 +1198,18 @@ final class Webino_Dashboard_AI_Queue {
 		if ( ! $p ) {
 			return new WP_Error( 'not_found', 'Product not found' );
 		}
+		$selected_fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : null;
+		if ( null !== $selected_fields ) {
+			$allowed_fields = array( 'name', 'english_name', 'slug', 'short_description', 'description', 'tags', 'categories', 'brands', 'attributes', 'seo', 'faqs', 'ai_review_summary', 'custom_labels', 'image_seo' );
+			if ( ! $selected_fields || array_diff( $selected_fields, $allowed_fields ) ) {
+				return new WP_Error( 'invalid_fields', __( 'Select valid product fields.', 'webino-dashboard' ) );
+			}
+			foreach ( $selected_fields as $field ) {
+				if ( ! Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', $field ) ) {
+					return new WP_Error( 'ai_field_off', __( 'A selected product field is disabled in AI settings.', 'webino-dashboard' ) );
+				}
+			}
+		}
 
 		$cats = array();
 		foreach ( $p->get_category_ids() as $cid ) {
@@ -1160,6 +1224,61 @@ final class Webino_Dashboard_AI_Queue {
 		$attr_template = $merged['labels'];
 
 		$related = self::related_products( (int) $product_id, wp_list_pluck( $cats, 'id' ) );
+		$catalog_terms = array();
+		foreach ( array( 'product_cat', 'product_brand' ) as $taxonomy ) {
+			if ( taxonomy_exists( $taxonomy ) ) {
+				$terms = get_terms( array( 'taxonomy' => $taxonomy, 'hide_empty' => false, 'fields' => 'names' ) );
+				$catalog_terms[ $taxonomy ] = is_wp_error( $terms ) ? array() : array_values( $terms );
+			}
+		}
+		$gallery = array();
+		foreach ( $p->get_gallery_image_ids() as $image_id ) {
+			$url = wp_get_attachment_image_url( (int) $image_id, 'large' );
+			if ( $url ) {
+				$gallery[] = array( 'id' => (int) $image_id, 'url' => $url, 'alt' => (string) get_post_meta( (int) $image_id, '_wp_attachment_image_alt', true ) );
+			}
+		}
+		$image_parts = array();
+		$image_id = (int) $p->get_image_id();
+		if ( ! $image_id && $gallery ) {
+			$image_id = (int) $gallery[0]['id'];
+		}
+		$image_ids = null !== $selected_fields && in_array( 'image_seo', $selected_fields, true ) ? Webino_Dashboard_AI_Writer::product_image_ids( $p ) : array( $image_id );
+		if ( null !== $selected_fields && in_array( 'image_seo', $selected_fields, true ) ) {
+			$image_ids = array_values( array_intersect( $image_ids, array_map( 'intval', (array) ( $payload['image_authorized_ids'] ?? array() ) ) ) );
+			$editor_id = (int) ( $payload['image_editor_id'] ?? 0 );
+			$image_ids = array_values( array_filter( $image_ids, static function ( $attachment_id ) use ( $editor_id ) {
+				return $editor_id > 0 && user_can( $editor_id, 'upload_files' ) && user_can( $editor_id, 'edit_post', $attachment_id ) && 'attachment' === get_post_type( $attachment_id );
+			} ) );
+		}
+		$total_image_bytes = 0;
+		foreach ( $image_ids as $image_id ) {
+		$image_path = $image_id ? get_attached_file( $image_id ) : false;
+		if ( $image_path && is_readable( $image_path ) && filesize( $image_path ) > 3 * 1024 * 1024 ) {
+			foreach ( array( 'large', 'medium_large', 'medium', 'thumbnail' ) as $size ) {
+				$intermediate = image_get_intermediate_size( $image_id, $size );
+				if ( empty( $intermediate['file'] ) ) {
+					continue;
+				}
+				$candidate = path_join( dirname( $image_path ), wp_basename( $intermediate['file'] ) );
+				if ( is_readable( $candidate ) && filesize( $candidate ) <= 3 * 1024 * 1024 ) {
+					$image_path = $candidate;
+					break;
+				}
+			}
+		}
+		if ( $image_path && is_readable( $image_path ) && filesize( $image_path ) <= 3 * 1024 * 1024 && $total_image_bytes + filesize( $image_path ) <= 12 * 1024 * 1024 ) {
+			$file_type = wp_check_filetype( $image_path );
+			$mime = (string) ( $file_type['type'] ?? '' );
+			if ( in_array( $mime, array( 'image/jpeg', 'image/png', 'image/webp', 'image/gif' ), true ) ) {
+				$bytes = file_get_contents( $image_path );
+				if ( false !== $bytes ) {
+					$image_parts[] = array( 'id' => (int) $image_id, 'mime' => $mime, 'data' => base64_encode( $bytes ) );
+					$total_image_bytes += strlen( $bytes );
+				}
+			}
+		}
+		}
 
 		$ctx = array(
 			'id'                  => (int) $product_id,
@@ -1175,10 +1294,30 @@ final class Webino_Dashboard_AI_Queue {
 			'focus_keyword'       => (string) ( $payload['focus_keyword'] ?? '' ),
 			'attribute_template'  => $attr_template,
 			'related'             => $related,
+			'gallery_images'      => $gallery,
+			'available_catalog_terms' => $catalog_terms,
 			'regenerate_hint'     => (string) ( $payload['regenerate_hint'] ?? '' ),
 			'coffee'              => self::coffee_context( (int) $product_id ),
 			'research_notes'      => '',
 		);
+		if ( null !== $selected_fields ) {
+			$ctx['selected_fields'] = $selected_fields;
+			if ( in_array( 'image_seo', $selected_fields, true ) ) {
+				$ctx['images_for_seo'] = array();
+				foreach ( $image_parts as $image_part ) {
+					$attachment_id = (int) $image_part['id'];
+					$ctx['images_for_seo'][] = array(
+						'id' => $attachment_id,
+						'url' => wp_get_attachment_image_url( $attachment_id, 'large' ),
+						'alt' => (string) get_post_meta( $attachment_id, '_wp_attachment_image_alt', true ),
+						'title' => (string) get_the_title( $attachment_id ),
+					);
+				}
+				if ( ! $ctx['images_for_seo'] && 1 === count( $selected_fields ) ) {
+					return new WP_Error( 'ai_images_unavailable', __( 'No supported product images are available for analysis.', 'webino-dashboard' ) );
+				}
+			}
+		}
 
 		self::set_phase( 'provider' );
 		$stop = self::abort_if_cancelled();
@@ -1190,12 +1329,33 @@ final class Webino_Dashboard_AI_Queue {
 		self::remember_usage( $research['result'] );
 		$ctx['research_notes'] = (string) ( $research['notes'] ?? '' );
 
+		$schema = Webino_Dashboard_AI_Prompts::product_schema();
+		if ( null !== $selected_fields ) {
+			$schema = array_intersect_key( $schema, array_flip( $selected_fields ) );
+			if ( in_array( 'image_seo', $selected_fields, true ) ) {
+				$schema['image_seo'] = array( array( 'id' => 'existing-attachment-id', 'alt' => 'string', 'title' => 'string', 'caption' => 'string', 'description' => 'string' ) );
+			}
+		}
+		if ( null !== $selected_fields && array_diff( array( 'name', 'description', 'seo' ), $selected_fields ) ) {
+			$result = Webino_Dashboard_AI_Providers::complete( Webino_Dashboard_AI_Prompts::system_rules(), Webino_Dashboard_AI_Prompts::product_user( $ctx ), $schema, null, array( 'images' => $image_parts ) );
+			self::remember_usage( $result );
+			if ( empty( $result['ok'] ) ) {
+				return new WP_Error( 'ai_provider', (string) ( $result['error'] ?? 'fail' ) );
+			}
+			$matched = array_intersect_key( (array) ( $result['data'] ?? array() ), $schema );
+			$nonempty = array_filter( $matched, static function ( $value ) {
+				return is_array( $value ) ? ! empty( $value ) : ( is_scalar( $value ) && '' !== trim( (string) $value ) );
+			} );
+			if ( ! $nonempty ) {
+				return new WP_Error( 'ai_empty', __( 'The AI did not return any selected fields.', 'webino-dashboard' ) );
+			}
+		} else {
 		$result = self::complete_with_seo_retry(
 			Webino_Dashboard_AI_Prompts::system_rules(),
 			static function ( $c ) {
 				return Webino_Dashboard_AI_Prompts::product_user( $c );
 			},
-			Webino_Dashboard_AI_Prompts::product_schema(),
+			$schema,
 			'product',
 			$ctx,
 			static function ( $data, $c ) use ( $p, $product_id ) {
@@ -1204,8 +1364,10 @@ final class Webino_Dashboard_AI_Queue {
 					'exclude_type'  => 'product',
 					'exclude_id'    => (int) $product_id,
 				);
-			}
+			},
+			array( 'images' => $image_parts )
 		);
+		}
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -1221,8 +1383,12 @@ final class Webino_Dashboard_AI_Queue {
 			(int) $product_id,
 			$data,
 			array(
+				'fields'        => $selected_fields,
 				'attribute_ids' => $attr_ids,
 				'related_ids'   => wp_list_pluck( $related, 'id' ),
+				'related_links' => $related,
+				'gallery_ids'   => wp_list_pluck( $gallery, 'id' ),
+				'image_ids'     => wp_list_pluck( $image_parts, 'id' ),
 				'set_status'    => ! empty( $payload['set_status'] ),
 				'publish'       => ! empty( $settings['auto_publish'] ),
 				'status'        => $settings['publish_status'],
@@ -1232,11 +1398,15 @@ final class Webino_Dashboard_AI_Queue {
 			return $applied;
 		}
 
+		$summary = 'Product #' . $product_id . ' updated';
+		if ( null !== $selected_fields && in_array( 'image_seo', $selected_fields, true ) ) {
+			$summary .= ' (images: ' . count( $image_parts ) . '/' . count( $image_ids ) . ')';
+		}
 		return array(
 			'provider'   => $result['provider'] ?? '',
 			'tokens_in'  => $result['tokens_in'] ?? 0,
 			'tokens_out' => $result['tokens_out'] ?? 0,
-			'summary'    => 'Product #' . $product_id . ' updated',
+			'summary'    => $summary,
 		);
 	}
 
@@ -1249,6 +1419,33 @@ final class Webino_Dashboard_AI_Queue {
 		$ready = Webino_Dashboard_AI_Content_Settings::assert_entity( 'blog' );
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
+		}
+		if ( isset( $payload['fields'] ) && is_array( $payload['fields'] ) ) {
+			$post_id = (int) ( $payload['post_id'] ?? 0 );
+			$post = get_post( $post_id );
+			$fields = $payload['fields'];
+			if ( ! $post || 'post' !== $post->post_type || ! user_can( (int) ( $payload['editor_id'] ?? 0 ), 'edit_post', $post_id ) ) {
+				return new WP_Error( 'forbidden', __( 'You cannot edit this post.', 'webino-dashboard' ) );
+			}
+			$allowed = array( 'title', 'slug', 'excerpt', 'content', 'tags', 'category_names', 'seo' );
+			if ( ! $fields || array_diff( $fields, $allowed ) ) {
+				return new WP_Error( 'invalid_fields', __( 'Select valid content fields.', 'webino-dashboard' ) );
+			}
+			$schema = array_intersect_key( Webino_Dashboard_AI_Prompts::blog_schema(), array_flip( $fields ) );
+			if ( ! $schema ) { return new WP_Error( 'invalid_fields', __( 'Select valid content fields.', 'webino-dashboard' ) ); }
+			$ctx = array( 'title' => $post->post_title, 'excerpt' => $post->post_excerpt, 'content' => wp_html_excerpt( wp_strip_all_tags( $post->post_content ), 12000, '' ) );
+			self::set_phase( 'provider' );
+			$result = Webino_Dashboard_AI_Providers::complete( Webino_Dashboard_AI_Prompts::system_rules(), 'Update only the selected fields for this existing article using its current context. Do not invent facts. Context: ' . wp_json_encode( $ctx, JSON_UNESCAPED_UNICODE ), $schema );
+			self::remember_usage( $result );
+			if ( empty( $result['ok'] ) || empty( array_intersect_key( (array) ( $result['data'] ?? array() ), $schema ) ) ) {
+				return new WP_Error( 'ai_empty', __( 'The AI did not return any selected fields.', 'webino-dashboard' ) );
+			}
+			$stop = self::abort_if_cancelled();
+			if ( is_wp_error( $stop ) ) { return $stop; }
+			self::set_phase( 'writing' );
+			$applied = Webino_Dashboard_AI_Writer::create_or_update_post( $result['data'], array( 'post_id' => $post_id, 'fields' => $fields ) );
+			if ( is_wp_error( $applied ) ) { return $applied; }
+			return array( 'provider' => $result['provider'] ?? '', 'tokens_in' => $result['tokens_in'] ?? 0, 'tokens_out' => $result['tokens_out'] ?? 0, 'summary' => 'Post #' . $post_id . ' updated', 'post_id' => $post_id );
 		}
 		$ctx = array(
 			'topic'               => (string) ( $payload['topic'] ?? '' ),
@@ -1394,8 +1591,20 @@ final class Webino_Dashboard_AI_Queue {
 			'focus_keyword'   => (string) ( $payload['focus_keyword'] ?? $term->name ),
 			'regenerate_hint' => (string) ( $payload['regenerate_hint'] ?? '' ),
 		);
+		$fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : null;
+		if ( null !== $fields && ( ! $fields || array_diff( $fields, array( 'description', 'seo' ) ) ) ) {
+			return new WP_Error( 'invalid_fields', __( 'Select valid content fields.', 'webino-dashboard' ) );
+		}
 
 		self::set_phase( 'provider' );
+		if ( null !== $fields && count( $fields ) < 2 ) {
+			$schema = array_intersect_key( Webino_Dashboard_AI_Prompts::term_schema( $taxonomy ), array_flip( $fields ) );
+			$result = Webino_Dashboard_AI_Providers::complete( Webino_Dashboard_AI_Prompts::system_rules(), Webino_Dashboard_AI_Prompts::term_user( $ctx ), $schema );
+			self::remember_usage( $result );
+			if ( empty( $result['ok'] ) || empty( $result['data'][ $fields[0] ] ) ) {
+				return new WP_Error( 'ai_empty', __( 'The AI did not return any selected fields.', 'webino-dashboard' ) );
+			}
+		} else {
 		$result = self::complete_with_seo_retry(
 			Webino_Dashboard_AI_Prompts::system_rules(),
 			static function ( $c ) {
@@ -1412,6 +1621,7 @@ final class Webino_Dashboard_AI_Queue {
 				);
 			}
 		);
+		}
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -1422,7 +1632,7 @@ final class Webino_Dashboard_AI_Queue {
 		if ( is_wp_error( $stop ) ) {
 			return $stop;
 		}
-		$applied = Webino_Dashboard_AI_Writer::apply_term( (int) $term_id, $taxonomy, $data );
+		$applied = Webino_Dashboard_AI_Writer::apply_term( (int) $term_id, $taxonomy, $data, $fields );
 		if ( is_wp_error( $applied ) ) {
 			return $applied;
 		}
@@ -1615,6 +1825,16 @@ final class Webino_Dashboard_AI_Queue {
 				'sku'    => $p->get_sku(),
 				'brands' => self::product_brands( $pid ),
 			);
+			if ( 1 === count( $ids ) ) {
+				$research = Webino_Dashboard_AI_Providers::research_product( array(
+					'name' => $p->get_name(),
+					'english_name' => (string) get_post_meta( $pid, '_ishop_english_name', true ),
+					'sku' => $p->get_sku(),
+					'brands' => self::product_brands( $pid ),
+				) );
+				self::remember_usage( $research['result'] );
+				$products[ count( $products ) - 1 ]['research_notes'] = (string) ( $research['notes'] ?? '' );
+			}
 		}
 		self::set_phase( 'provider' );
 		$result = Webino_Dashboard_AI_Providers::complete(

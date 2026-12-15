@@ -25,6 +25,7 @@ export default function AiTaxonomiesPage() {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const [kind, setKind] = useState<'blog' | 'product'>('blog')
+  const [fields, setFields] = useState<string[]>(['description', 'seo'])
 
   const suggestQ = useQuery({
     queryKey: ['ai-content', 'suggest', kind],
@@ -54,13 +55,13 @@ export default function AiTaxonomiesPage() {
   })
 
   const fillCats = useMutation({
-    mutationFn: () => fillTermsBatch('product_cat'),
+    mutationFn: () => fillTermsBatch('product_cat', undefined, fields),
     onSuccess: (res) => toast.success(t('aiContent.batchQueued', { count: res.count })),
     onError: (e: Error) => toastApiError(t, e),
   })
 
   const fillBrands = useMutation({
-    mutationFn: () => fillTermsBatch('product_brand'),
+    mutationFn: () => fillTermsBatch('product_brand', undefined, fields),
     onSuccess: (res) => toast.success(t('aiContent.batchQueued', { count: res.count })),
     onError: (e: Error) => toastApiError(t, e),
   })
@@ -106,7 +107,7 @@ export default function AiTaxonomiesPage() {
   })
 
   const fillBlogCats = useMutation({
-    mutationFn: () => fillTermsBatch('category'),
+    mutationFn: () => fillTermsBatch('category', undefined, fields),
     onSuccess: (res) => toast.success(t('aiContent.batchQueued', { count: res.count })),
     onError: (e: Error) => toastApiError(t, e),
   })
@@ -249,14 +250,17 @@ export default function AiTaxonomiesPage() {
             {t('aiContent.settingsBlogCat')}{' '}
             <AiToman amount={costQ.data?.entities.blog_cat?.cost_toman.mid ?? 0} locale={i18n.language} />
           </p>
+          <div className="flex flex-wrap gap-3">
+            {['description', 'seo'].map((field) => <label key={field} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={fields.includes(field)} onChange={(event) => setFields((current) => event.target.checked ? [...current, field] : current.filter((item) => item !== field))} />{t(`aiContent.field.${field}`)}</label>)}
+          </div>
           <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => void fillCats.mutateAsync()} disabled={fillCats.isPending}>
+          <Button size="sm" onClick={() => void fillCats.mutateAsync()} disabled={fillCats.isPending || !fields.length}>
             {t('aiContent.fillProductCats')}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void fillBrands.mutateAsync()} disabled={fillBrands.isPending}>
+          <Button size="sm" variant="outline" onClick={() => void fillBrands.mutateAsync()} disabled={fillBrands.isPending || !fields.length}>
             {t('aiContent.fillBrands')}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void fillBlogCats.mutateAsync()} disabled={fillBlogCats.isPending}>
+          <Button size="sm" variant="outline" onClick={() => void fillBlogCats.mutateAsync()} disabled={fillBlogCats.isPending || !fields.length}>
             {t('aiContent.fillBlogCats')}
           </Button>
           </div>

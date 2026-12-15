@@ -552,6 +552,12 @@ export function useProductEditorForm() {
   const typeChangeDisabled = Boolean(id && variationCount > 0)
   const loadFailed = Boolean(id) && (productQ.isError || lookupQ.isError)
 
+  const refreshAfterAi = useCallback(async () => {
+    const result = await productQ.refetch()
+    if (result.isError || !result.data) throw result.error ?? new Error('Product refresh failed')
+    if (result.data) hydrate(result.data, { forceAttributes: true })
+  }, [productQ.refetch, hydrate])
+
   return {
     id,
     isNew,
@@ -653,5 +659,6 @@ export function useProductEditorForm() {
     patchWfcp,
     fetchReference,
     refreshPricing,
+    refreshAfterAi,
   }
 }

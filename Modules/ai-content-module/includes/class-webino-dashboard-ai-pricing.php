@@ -667,7 +667,7 @@ final class Webino_Dashboard_AI_Pricing {
 		$product_n = 0;
 		if ( class_exists( 'Webino_Dashboard_AI_Content', false ) ) {
 			$inc       = Webino_Dashboard_AI_Content::incomplete_products( 80 );
-			$product_n = (int) ( $inc['total'] ?? 0 );
+			$product_n = is_wp_error( $inc ) ? 0 : (int) ( $inc['total'] ?? 0 );
 		}
 		$out = array(
 			'product' => array(

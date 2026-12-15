@@ -106,6 +106,7 @@ export default function PostEditorPage() {
   const id = isNew ? undefined : postId ? parseInt(postId, 10) : undefined
 
   const [title, setTitle] = useState('')
+  const [aiFields, setAiFields] = useState<string[]>(['title', 'excerpt', 'content', 'tags', 'category_names', 'seo'])
   const [content, setContent] = useState('')
   const [excerpt, setExcerpt] = useState('')
   const [seo, setSeo] = useState<SimpleSeo>({})
@@ -204,11 +205,13 @@ export default function PostEditorPage() {
   return (
     <PageShell title={id ? t('posts.editTitle') : t('posts.newTitle')}>
       <div className="flex flex-wrap justify-end gap-2">
-        {id ? <AiGenerateButton type="post" id={id} onDone={() => void postQ.refetch()} /> : null}
+        {id && aiFields.length ? <AiGenerateButton type="post" id={id} payload={{ fields: aiFields }} onDone={() => void postQ.refetch()} confirmMessage={t('aiContent.postUnsavedConfirm')} /> : null}
         <Button type="button" variant="outline" size="sm" disabled={save.isPending || loading || loadFailed} onClick={() => void save.mutateAsync()}>
           {t('common.save')}
         </Button>
       </div>
+
+      {id ? <div className="flex flex-wrap gap-3 py-2">{['title', 'slug', 'excerpt', 'content', 'tags', 'category_names', 'seo'].map((field) => <label key={field} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={aiFields.includes(field)} onChange={(event) => setAiFields((current) => event.target.checked ? [...current, field] : current.filter((item) => item !== field))} />{t(`aiContent.blogField.${field}`)}</label>)}</div> : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">

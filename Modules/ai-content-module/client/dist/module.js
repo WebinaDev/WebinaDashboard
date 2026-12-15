@@ -2998,14 +2998,21 @@ function Br(e = 1, t = "") {
 	});
 	return t && n.set("search", t), q(`ai-content/pages?${n.toString()}`);
 }
-function Vr(e = 50) {
-	return q(`ai-content/products/incomplete?limit=${e}`);
+function Vr(e = 50, t = {}) {
+	let n = new URLSearchParams({
+		limit: String(e),
+		cursor: String(t.cursor ?? 0)
+	});
+	return t.category && n.set("category", String(t.category)), t.brand && n.set("brand", String(t.brand)), t.stock && n.set("stock", t.stock), t.search && n.set("search", t.search), q(`ai-content/products/incomplete?${n.toString()}`);
 }
-function Hr(e) {
+function Hr(e, t) {
 	return q("ai-content/products/fill-batch", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(e ? { ids: e } : {})
+		body: JSON.stringify({
+			...e ? { ids: e } : {},
+			...t ? { fields: t } : {}
+		})
 	});
 }
 function Ur(e, t) {
@@ -3083,13 +3090,14 @@ function ni(e) {
 		body: JSON.stringify({})
 	});
 }
-function ri(e, t) {
+function ri(e, t, n) {
 	return q("ai-content/terms/fill-batch", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
 			taxonomy: e,
-			ids: t
+			ids: t,
+			fields: n
 		})
 	});
 }
@@ -4691,13 +4699,13 @@ var Ji = {
 	calendar: "/ai-content/calendar"
 };
 function Yi() {
-	let { t: e, i18n: t } = l(), n = f(), r = d({
+	let { t: e, i18n: t } = l(), n = f(), [r, i] = c(0), [a, o] = c([]), s = d({
 		queryKey: ["ai-content", "overview"],
 		queryFn: Cr,
 		refetchInterval: (e) => (e.state.data?.jobs_pending ?? 0) > 0 ? 3e3 : !1
 	});
-	X(r);
-	let i = d({
+	X(s);
+	let v = d({
 		queryKey: [
 			"ai-content",
 			"jobs",
@@ -4706,17 +4714,232 @@ function Yi() {
 		queryFn: () => Or({ limit: 8 }),
 		refetchInterval: (e) => (e.state.data?.items ?? []).some((e) => e.status === "pending" || e.status === "running") ? 3e3 : !1
 	});
-	X(i);
-	let a = u({
+	X(v);
+	let y = u({
 		mutationFn: (e) => kr(e),
 		onSuccess: () => {
 			p.success(e("aiContent.jobRetried")), n.invalidateQueries({ queryKey: ["ai-content"] });
 		},
 		onError: (t) => Y(e, t)
-	}), o = r.data;
+	}), b = d({
+		queryKey: ["ai-content", "site-analysis"],
+		queryFn: () => q("ai-content/site-analysis")
+	}), x = u({
+		mutationFn: () => q("ai-content/site-analysis", { method: "POST" }),
+		onSuccess: () => {
+			i(0), n.invalidateQueries({ queryKey: ["ai-content", "site-analysis"] });
+		},
+		onError: (t) => Y(e, t)
+	}), S = u({
+		mutationFn: (e) => q("ai-content/site-analysis/fix-image-alt", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				product_id: e.product_id,
+				image_id: e.image_id
+			})
+		}),
+		onSuccess: (t, n) => {
+			o((e) => [...e, n.image_id]), p.success(e("aiContent.analysisFixSuccess"));
+		},
+		onError: (t) => Y(e, t)
+	}), C = s.data, w = b.data?.items ?? [], T = r === 0 ? x.data ?? w[0] : w[r], E = T?.measurements.commerce_last_30_days, D = T?.measurements.published_product_stock, O = T?.measurements.homepage_probe;
 	return /* @__PURE__ */ g("div", {
 		className: "space-y-4",
 		children: [
+			/* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.siteAnalysisTitle") }) }), /* @__PURE__ */ g(G, {
+				className: "space-y-3",
+				children: [
+					/* @__PURE__ */ h("p", {
+						className: "text-muted-foreground text-sm",
+						children: e("aiContent.siteAnalysisHint")
+					}),
+					/* @__PURE__ */ h(V, {
+						size: "sm",
+						disabled: x.isPending,
+						onClick: () => x.mutate(),
+						children: e("aiContent.siteAnalysisRun")
+					}),
+					w.length > 1 ? /* @__PURE__ */ g("label", {
+						className: "flex items-center gap-2 text-sm",
+						children: [e("aiContent.analysisHistory"), /* @__PURE__ */ h("select", {
+							className: "rounded border bg-background p-1",
+							value: r,
+							onChange: (e) => i(Number(e.target.value)),
+							children: w.map((e, t) => /* @__PURE__ */ g("option", {
+								value: t,
+								children: [e.date, " UTC"]
+							}, t))
+						})]
+					}) : null,
+					T ? /* @__PURE__ */ g(m, { children: [
+						T.date ? /* @__PURE__ */ g("p", {
+							className: "text-muted-foreground text-xs",
+							children: [
+								e("aiContent.analysisReportDate"),
+								": ",
+								T.date,
+								" UTC"
+							]
+						}) : null,
+						/* @__PURE__ */ g("div", {
+							className: "grid gap-2 sm:grid-cols-2 lg:grid-cols-3",
+							children: [
+								E ? /* @__PURE__ */ g("div", {
+									className: "rounded border p-3 text-sm",
+									children: [/* @__PURE__ */ h("p", {
+										className: "font-semibold",
+										children: e("aiContent.analysisCommerce")
+									}), [
+										"order_count",
+										"revenue",
+										"avg_order_value",
+										"visitors",
+										"conversion_rate_pct",
+										"new_customers",
+										"returning_customers"
+									].map((t) => E[t] == null ? null : /* @__PURE__ */ g("p", { children: [
+										e(`aiContent.analysisMetric.${t}`),
+										": ",
+										String(E[t]),
+										["revenue", "avg_order_value"].includes(t) ? ` ${String(E.currency ?? "")}` : "",
+										t === "conversion_rate_pct" ? "%" : ""
+									] }, t))]
+								}) : null,
+								D && Object.keys(D).length ? /* @__PURE__ */ g("div", {
+									className: "rounded border p-3 text-sm",
+									children: [/* @__PURE__ */ h("p", {
+										className: "font-semibold",
+										children: e("aiContent.analysisStock")
+									}), [
+										"instock",
+										"outofstock",
+										"onbackorder"
+									].map((t) => D[t] == null ? null : /* @__PURE__ */ g("p", { children: [
+										e(`aiContent.analysisMetric.${t}`),
+										": ",
+										String(D[t])
+									] }, t))]
+								}) : null,
+								O ? /* @__PURE__ */ g("div", {
+									className: "rounded border p-3 text-sm",
+									children: [
+										/* @__PURE__ */ h("p", {
+											className: "font-semibold",
+											children: e("aiContent.analysisProbe")
+										}),
+										/* @__PURE__ */ h("p", { children: O.available ? `${String(O.server_request_ms)} ms · HTTP ${String(O.http_status)}` : e("aiContent.analysisUnavailable") }),
+										/* @__PURE__ */ h("p", {
+											className: "text-muted-foreground text-xs",
+											children: e("aiContent.analysisProbeHint")
+										})
+									]
+								}) : null
+							]
+						}),
+						/* @__PURE__ */ g("div", {
+							className: "flex flex-wrap gap-2",
+							children: [
+								/* @__PURE__ */ h(V, {
+									asChild: !0,
+									variant: "outline",
+									size: "sm",
+									children: /* @__PURE__ */ h(_, {
+										to: "/ai-content/products",
+										children: e("aiContent.analysisProductAction")
+									})
+								}),
+								/* @__PURE__ */ h(V, {
+									asChild: !0,
+									variant: "outline",
+									size: "sm",
+									children: /* @__PURE__ */ h(_, {
+										to: "/ai-content/pages",
+										children: e("aiContent.analysisPageAction")
+									})
+								}),
+								/* @__PURE__ */ h(V, {
+									asChild: !0,
+									variant: "outline",
+									size: "sm",
+									children: /* @__PURE__ */ h(_, {
+										to: "/analytics/commerce",
+										children: e("aiContent.analysisCommerceAction")
+									})
+								})
+							]
+						}),
+						T.actions?.some((e) => e.type === "missing_product_image_alt" && !a.includes(e.image_id)) ? /* @__PURE__ */ g("div", {
+							className: "space-y-2 rounded border p-3",
+							children: [
+								/* @__PURE__ */ h("p", {
+									className: "font-semibold text-sm",
+									children: e("aiContent.analysisFixTitle")
+								}),
+								/* @__PURE__ */ h("p", {
+									className: "text-muted-foreground text-xs",
+									children: e("aiContent.analysisFixHint")
+								}),
+								T.actions.filter((e) => e.type === "missing_product_image_alt" && !a.includes(e.image_id)).map((t) => /* @__PURE__ */ g("div", {
+									className: "flex flex-wrap items-center justify-between gap-2 text-sm",
+									children: [/* @__PURE__ */ h("span", { children: t.product_title }), /* @__PURE__ */ h(V, {
+										variant: "outline",
+										size: "sm",
+										disabled: S.isPending,
+										onClick: () => {
+											window.confirm(e("aiContent.analysisFixConfirm", { title: t.product_title })) && S.mutate(t);
+										},
+										children: e("aiContent.analysisFixButton")
+									})]
+								}, `${t.product_id}-${t.image_id}`))
+							]
+						}) : null,
+						/* @__PURE__ */ g("details", { children: [/* @__PURE__ */ h("summary", {
+							className: "cursor-pointer text-sm",
+							children: e("aiContent.analysisMeasurements")
+						}), /* @__PURE__ */ h("pre", {
+							className: "overflow-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs",
+							dir: "ltr",
+							children: JSON.stringify(T.measurements, null, 2)
+						})] }),
+						Array.isArray(T.analysis.findings) ? T.analysis.findings.map((t, n) => /* @__PURE__ */ g("div", {
+							className: "space-y-1 rounded border p-3 text-sm",
+							children: [
+								/* @__PURE__ */ h("p", {
+									className: "font-semibold",
+									children: String(t.issue ?? "")
+								}),
+								/* @__PURE__ */ g("p", { children: [
+									e("aiContent.analysisEvidence"),
+									": ",
+									String(t.evidence ?? "")
+								] }),
+								/* @__PURE__ */ g("p", { children: [
+									e("aiContent.analysisRecommendation"),
+									": ",
+									String(t.recommendation ?? "")
+								] }),
+								/* @__PURE__ */ g("p", {
+									className: "text-muted-foreground",
+									children: [
+										e("aiContent.analysisConfidence"),
+										": ",
+										String(t.confidence ?? ""),
+										" · ",
+										e("aiContent.analysisPriority"),
+										": ",
+										String(t.priority ?? "")
+									]
+								})
+							]
+						}, n)) : null,
+						Array.isArray(T.analysis.limitations) ? /* @__PURE__ */ h("p", {
+							className: "text-muted-foreground text-sm",
+							children: T.analysis.limitations.map(String).join(" · ")
+						}) : null
+					] }) : null
+				]
+			})] }),
 			/* @__PURE__ */ g("div", {
 				className: "flex flex-wrap gap-2",
 				children: [
@@ -4785,13 +5008,13 @@ function Yi() {
 					})
 				]
 			}),
-			r.isPending ? /* @__PURE__ */ h(xi, { className: "h-32 w-full rounded-xl" }) : /* @__PURE__ */ g("div", {
+			s.isPending ? /* @__PURE__ */ h(xi, { className: "h-32 w-full rounded-xl" }) : /* @__PURE__ */ g("div", {
 				className: "grid gap-3 sm:grid-cols-2 lg:grid-cols-5",
 				children: [[
-					["pending", o?.jobs_pending ?? 0],
-					["failed", o?.jobs_failed ?? 0],
-					["done", o?.jobs_done ?? 0],
-					["calendar", o?.calendar_upcoming ?? 0]
+					["pending", C?.jobs_pending ?? 0],
+					["failed", C?.jobs_failed ?? 0],
+					["done", C?.jobs_done ?? 0],
+					["calendar", C?.calendar_upcoming ?? 0]
 				].map(([t, n]) => /* @__PURE__ */ h(_, {
 					to: Ji[String(t)] ?? "/ai-content/jobs",
 					className: "block",
@@ -4822,7 +5045,7 @@ function Yi() {
 						}), /* @__PURE__ */ h(G, { children: /* @__PURE__ */ h("div", {
 							className: "text-2xl font-semibold",
 							children: /* @__PURE__ */ h(Q, {
-								amount: o?.jobs_cost_toman ?? 0,
+								amount: C?.jobs_cost_toman ?? 0,
 								locale: t.language
 							})
 						}) })]
@@ -4833,8 +5056,8 @@ function Yi() {
 				className: "space-y-2",
 				children: [/* @__PURE__ */ h("p", {
 					className: "text-sm text-muted-foreground",
-					children: e("aiContent.incompleteCount", { count: o?.incomplete_products ?? 0 })
-				}), (o?.sample_incomplete ?? []).map((e) => /* @__PURE__ */ g("div", {
+					children: C?.incomplete_has_more ? e("aiContent.incompleteAtLeast", { count: C?.incomplete_products ?? 0 }) : e("aiContent.incompleteCount", { count: C?.incomplete_products ?? 0 })
+				}), (C?.sample_incomplete ?? []).map((e) => /* @__PURE__ */ g("div", {
 					className: "flex items-center justify-between gap-2 text-sm",
 					children: [/* @__PURE__ */ h(_, {
 						className: "underline-offset-2 hover:underline",
@@ -4859,11 +5082,11 @@ function Yi() {
 				})]
 			}), /* @__PURE__ */ g(G, {
 				className: "space-y-2",
-				children: [(i.data?.items ?? []).map((e) => /* @__PURE__ */ h(Gi, {
+				children: [(v.data?.items ?? []).map((e) => /* @__PURE__ */ h(Gi, {
 					job: e,
-					retryPending: a.isPending,
-					onRetry: (e) => void a.mutateAsync(e)
-				}, e.id)), i.data?.items?.length ? null : /* @__PURE__ */ h("p", {
+					retryPending: y.isPending,
+					onRetry: (e) => void y.mutateAsync(e)
+				}, e.id)), v.data?.items?.length ? null : /* @__PURE__ */ h("p", {
 					className: "text-sm text-muted-foreground",
 					children: e("aiContent.noJobs")
 				})]
@@ -4874,20 +5097,25 @@ function Yi() {
 //#endregion
 //#region ../Modules/ai-content-module/client/pages/AiPagesPage.tsx
 function Xi() {
-	let { t: e } = l(), t = f(), [n, r] = c(""), [i, a] = c({}), o = d({
+	let { t: e } = l(), t = f(), [n, r] = c(""), [i, a] = c(1), [o, s] = c([
+		"title",
+		"description",
+		"focus_keyword"
+	]), [m, v] = c({}), y = d({
 		queryKey: [
 			"ai-content",
 			"pages",
-			n
+			n,
+			i
 		],
-		queryFn: () => Br(1, n)
+		queryFn: () => Br(i, n)
 	});
-	X(o);
-	let s = u({
+	X(y);
+	let b = u({
 		mutationFn: (e) => Fr({
 			type: "page",
 			id: e.id,
-			page_prompt: i[e.id] ?? o.data?.items.find((t) => t.id === e.id)?.page_prompt ?? "",
+			page_prompt: m[e.id] ?? y.data?.items.find((t) => t.id === e.id)?.page_prompt ?? "",
 			run_now: !1
 		}),
 		onSuccess: (n) => {
@@ -4895,6 +5123,19 @@ function Xi() {
 				p.error(e("aiContent.jobQueueFailed"));
 				return;
 			}
+			p.success(e("aiContent.jobQueued")), t.invalidateQueries({ queryKey: ["ai-content"] });
+		},
+		onError: (t) => Y(e, t)
+	}), x = u({
+		mutationFn: (e) => Fr({
+			type: "page",
+			id: e,
+			payload: {
+				seo_only: !0,
+				fields: o
+			}
+		}),
+		onSuccess: () => {
 			p.success(e("aiContent.jobQueued")), t.invalidateQueries({ queryKey: ["ai-content"] });
 		},
 		onError: (t) => Y(e, t)
@@ -4909,90 +5150,183 @@ function Xi() {
 				className: "text-muted-foreground mt-1 text-sm",
 				children: e("aiContent.pagesLead")
 			})] }),
-			o.data?.elementor ? null : /* @__PURE__ */ h("p", {
+			y.data?.elementor ? null : /* @__PURE__ */ h("p", {
 				className: "text-destructive text-sm",
 				children: e("aiContent.elementorRequired")
 			}),
 			/* @__PURE__ */ h(K, {
 				value: n,
-				onChange: (e) => r(e.target.value),
+				onChange: (e) => {
+					r(e.target.value), a(1);
+				},
 				placeholder: e("aiContent.pagesSearch"),
 				className: "max-w-sm"
 			}),
+			/* @__PURE__ */ h("div", {
+				className: "flex flex-wrap gap-3",
+				children: [
+					"title",
+					"description",
+					"focus_keyword"
+				].map((t) => /* @__PURE__ */ g("label", {
+					className: "flex items-center gap-2 text-sm",
+					children: [/* @__PURE__ */ h("input", {
+						type: "checkbox",
+						checked: o.includes(t),
+						onChange: (e) => s((n) => e.target.checked ? [...n, t] : n.filter((e) => e !== t))
+					}), e(`aiContent.pageSeoField.${t}`)]
+				}, t))
+			}),
 			/* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.pagesList") }) }), /* @__PURE__ */ g(G, {
 				className: "space-y-4",
-				children: [(o.data?.items ?? []).map((t) => /* @__PURE__ */ g("div", {
-					className: "space-y-2 border-b py-3 last:border-0",
-					children: [/* @__PURE__ */ g("div", {
-						className: "flex flex-wrap items-center justify-between gap-2",
-						children: [/* @__PURE__ */ g("div", { children: [/* @__PURE__ */ h(_, {
-							className: "font-medium underline-offset-2 hover:underline",
-							to: `/pages/${t.id}`,
-							children: t.title || `#${t.id}`
-						}), /* @__PURE__ */ g("div", {
-							className: "text-muted-foreground text-xs",
-							children: [t.status, t.has_elementor ? ` · ${e("aiContent.hasElementor")}` : ""]
-						})] }), /* @__PURE__ */ g("div", {
-							className: "flex gap-2",
-							children: [t.elementor_url ? /* @__PURE__ */ h(V, {
-								size: "sm",
-								variant: "ghost",
-								asChild: !0,
-								children: /* @__PURE__ */ h("a", {
-									href: t.elementor_url,
-									target: "_blank",
-									rel: "noreferrer",
-									children: e("pages.actionElementor")
-								})
-							}) : null, /* @__PURE__ */ h(V, {
+				children: [
+					(y.data?.items ?? []).map((t) => /* @__PURE__ */ g("div", {
+						className: "space-y-2 border-b py-3 last:border-0",
+						children: [/* @__PURE__ */ g("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ g("div", { children: [/* @__PURE__ */ h(_, {
+								className: "font-medium underline-offset-2 hover:underline",
+								to: `/pages/${t.id}`,
+								children: t.title || `#${t.id}`
+							}), /* @__PURE__ */ g("div", {
+								className: "text-muted-foreground text-xs",
+								children: [t.status, t.has_elementor ? ` · ${e("aiContent.hasElementor")}` : ""]
+							})] }), /* @__PURE__ */ g("div", {
+								className: "flex gap-2",
+								children: [
+									/* @__PURE__ */ h(V, {
+										size: "sm",
+										variant: "outline",
+										disabled: x.isPending || !o.length,
+										onClick: () => void x.mutateAsync(t.id),
+										children: e("aiContent.pageSeoGenerate")
+									}),
+									t.elementor_url ? /* @__PURE__ */ h(V, {
+										size: "sm",
+										variant: "ghost",
+										asChild: !0,
+										children: /* @__PURE__ */ h("a", {
+											href: t.elementor_url,
+											target: "_blank",
+											rel: "noreferrer",
+											children: e("pages.actionElementor")
+										})
+									}) : null,
+									/* @__PURE__ */ h(V, {
+										size: "sm",
+										variant: "outline",
+										disabled: b.isPending || !y.data?.elementor,
+										onClick: () => void b.mutateAsync(t),
+										children: e("aiContent.generate")
+									})
+								]
+							})]
+						}), /* @__PURE__ */ h(yi, {
+							rows: 2,
+							value: m[t.id] ?? t.page_prompt,
+							onChange: (e) => v((n) => ({
+								...n,
+								[t.id]: e.target.value
+							})),
+							placeholder: e("aiContent.pagePromptPlaceholder")
+						})]
+					}, t.id)),
+					y.data?.items?.length ? null : /* @__PURE__ */ h("p", {
+						className: "text-sm text-muted-foreground",
+						children: e("aiContent.noPages")
+					}),
+					/* @__PURE__ */ g("div", {
+						className: "flex items-center gap-2",
+						children: [
+							/* @__PURE__ */ h(V, {
 								size: "sm",
 								variant: "outline",
-								disabled: s.isPending || !o.data?.elementor,
-								onClick: () => void s.mutateAsync(t),
-								children: e("aiContent.generate")
-							})]
-						})]
-					}), /* @__PURE__ */ h(yi, {
-						rows: 2,
-						value: i[t.id] ?? t.page_prompt,
-						onChange: (e) => a((n) => ({
-							...n,
-							[t.id]: e.target.value
-						})),
-						placeholder: e("aiContent.pagePromptPlaceholder")
-					})]
-				}, t.id)), o.data?.items?.length ? null : /* @__PURE__ */ h("p", {
-					className: "text-sm text-muted-foreground",
-					children: e("aiContent.noPages")
-				})]
+								disabled: i <= 1,
+								onClick: () => a((e) => e - 1),
+								children: e("aiContent.previousPage")
+							}),
+							/* @__PURE__ */ h("span", {
+								className: "text-sm",
+								children: i
+							}),
+							/* @__PURE__ */ h(V, {
+								size: "sm",
+								variant: "outline",
+								disabled: i * 50 >= (y.data?.found ?? 0),
+								onClick: () => a((e) => e + 1),
+								children: e("aiContent.nextPage")
+							})
+						]
+					})
+				]
 			})] })
 		]
 	});
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/pages/AiProductsPage.tsx
-function Zi() {
-	let { t: e, i18n: t } = l(), n = f(), r = d({
-		queryKey: ["ai-content", "incomplete"],
-		queryFn: () => Vr(80)
+var Zi = [
+	"name",
+	"english_name",
+	"slug",
+	"short_description",
+	"description",
+	"tags",
+	"categories",
+	"brands",
+	"attributes",
+	"seo",
+	"faqs",
+	"ai_review_summary",
+	"custom_labels",
+	"image_seo"
+];
+function Qi() {
+	let { t: e, i18n: t } = l(), n = f(), [r, i] = c([...Zi]), [a, o] = c(""), [s, m] = c(0), [v, y] = c(0), [b, x] = c(""), [S, C] = c("20"), [w, T] = c(0), [E, D] = c([]), O = Math.min(200, Math.max(1, Number.parseInt(S, 10) || 1)), k = () => {
+		T(0), D([]);
+	}, ee = d({
+		queryKey: ["ai-content", "product-categories"],
+		queryFn: () => q("shop/product-categories?per_page=100&sort=name_asc")
+	}), te = d({
+		queryKey: ["ai-content", "product-brands"],
+		queryFn: () => q("shop/brands?per_page=100&sort=name_asc")
+	}), A = d({
+		queryKey: [
+			"ai-content",
+			"incomplete",
+			O,
+			s,
+			v,
+			b,
+			a,
+			w
+		],
+		queryFn: () => Vr(O, {
+			category: s,
+			brand: v,
+			stock: b,
+			search: a.trim(),
+			cursor: w
+		})
 	});
-	X(r);
-	let i = d({
+	X(A);
+	let j = d({
 		queryKey: ["ai-content", "cost-estimate"],
 		queryFn: () => Er()
 	});
-	X(i);
-	let a = u({
-		mutationFn: () => Hr(),
+	X(j);
+	let ne = u({
+		mutationFn: () => Hr((A.data?.items ?? []).map((e) => e.id), r),
 		onSuccess: (t) => {
 			p.success(e("aiContent.batchQueued", { count: t.count })), n.invalidateQueries({ queryKey: ["ai-content"] });
 		},
 		onError: (t) => Y(e, t)
-	}), o = u({
+	}), re = u({
 		mutationFn: (e) => Fr({
 			type: "product",
 			id: e,
-			sync: !1
+			sync: !1,
+			payload: { fields: r }
 		}),
 		onSuccess: (t) => {
 			if (!t?.job_id || t.job_id < 1) {
@@ -5002,57 +5336,273 @@ function Zi() {
 			p.success(e("aiContent.jobQueued")), n.invalidateQueries({ queryKey: ["ai-content"] });
 		},
 		onError: (t) => Y(e, t)
-	}), s = r.data?.items?.length ?? 0, c = i.data?.entities.product?.cost_toman.mid ?? 0;
+	}), M = u({
+		mutationFn: (e) => ai("title", [e]),
+		onSuccess: () => {
+			p.success(e("aiContent.jobQueued")), n.invalidateQueries({ queryKey: ["ai-content"] });
+		},
+		onError: (t) => Y(e, t)
+	}), ie = A.data?.items?.length ?? 0, ae = j.data?.entities.product?.cost_toman.mid ?? 0;
 	return /* @__PURE__ */ g("div", {
 		className: "space-y-4",
-		children: [/* @__PURE__ */ g("div", {
-			className: "flex flex-wrap items-center gap-2",
-			children: [/* @__PURE__ */ h(V, {
-				size: "sm",
-				onClick: () => void a.mutateAsync(),
-				disabled: a.isPending,
-				children: e("aiContent.fillIncomplete")
-			}), s > 0 && c > 0 ? /* @__PURE__ */ g("p", {
-				className: "text-muted-foreground text-sm",
+		children: [
+			/* @__PURE__ */ g("div", {
+				className: "flex flex-wrap items-center gap-2",
 				children: [
-					e("aiContent.costBatchHint", { count: s }),
-					" ",
-					/* @__PURE__ */ h(Q, {
-						amount: c,
-						locale: t.language
+					/* @__PURE__ */ h(V, {
+						size: "sm",
+						onClick: () => {
+							r.includes("image_seo") && !window.confirm(e("aiContent.imageSeoSharedConfirm")) || ne.mutateAsync();
+						},
+						disabled: ne.isPending || A.isFetching || A.isError || !r.length || !A.data?.items?.length,
+						children: e("aiContent.fillIncomplete")
 					}),
-					" × ",
-					s,
-					" ≈ ",
-					/* @__PURE__ */ h(Q, {
-						amount: c * s,
-						locale: t.language
+					/* @__PURE__ */ h("span", {
+						className: "text-muted-foreground text-xs",
+						children: e("aiContent.batchAllFieldsHint")
+					}),
+					A.isSuccess && !A.isFetching ? /* @__PURE__ */ h("span", {
+						className: "text-muted-foreground text-xs",
+						children: e("aiContent.batchReady", { count: ie })
+					}) : null,
+					/* @__PURE__ */ h(_, {
+						className: "text-sm underline",
+						to: "/ai-content/titles",
+						children: e("aiContent.titlesPageTitle")
+					}),
+					ie > 0 && ae > 0 ? /* @__PURE__ */ g("p", {
+						className: "text-muted-foreground text-sm",
+						children: [
+							e("aiContent.costBatchHint", { count: ie }),
+							" ",
+							/* @__PURE__ */ h(Q, {
+								amount: ae,
+								locale: t.language
+							}),
+							" × ",
+							ie,
+							" ≈ ",
+							/* @__PURE__ */ h(Q, {
+								amount: ae * ie,
+								locale: t.language
+							})
+						]
+					}) : null
+				]
+			}),
+			/* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.selectProductFields") }) }), /* @__PURE__ */ g(G, {
+				className: "space-y-3",
+				children: [
+					/* @__PURE__ */ g("div", {
+						className: "flex gap-2",
+						children: [/* @__PURE__ */ h(V, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => i([...Zi]),
+							children: e("aiContent.selectAllFields")
+						}), /* @__PURE__ */ h(V, {
+							type: "button",
+							size: "sm",
+							variant: "outline",
+							onClick: () => i([]),
+							children: e("aiContent.clearFields")
+						})]
+					}),
+					/* @__PURE__ */ h("div", {
+						className: "flex flex-wrap gap-3",
+						children: Zi.map((t) => /* @__PURE__ */ g("label", {
+							className: "flex items-center gap-2 text-sm",
+							children: [/* @__PURE__ */ h("input", {
+								type: "checkbox",
+								checked: r.includes(t),
+								onChange: (e) => i((n) => e.target.checked ? [...n, t] : n.filter((e) => e !== t))
+							}), e(`aiContent.field.${t}`)]
+						}, t))
+					}),
+					/* @__PURE__ */ h("p", {
+						className: "text-muted-foreground text-xs",
+						children: e("aiContent.imageSeoSharedHint")
+					}),
+					/* @__PURE__ */ g("div", {
+						className: "grid gap-3 sm:grid-cols-2 lg:grid-cols-4",
+						children: [
+							/* @__PURE__ */ h(K, {
+								value: a,
+								onChange: (e) => {
+									o(e.target.value), k();
+								},
+								placeholder: e("aiContent.productSearchPlaceholder"),
+								"aria-label": e("aiContent.productSearchPlaceholder")
+							}),
+							/* @__PURE__ */ g("select", {
+								"aria-label": e("aiContent.filterCategory"),
+								className: "h-9 rounded-md border bg-background px-2 text-sm",
+								value: s,
+								onChange: (e) => {
+									m(Number(e.target.value)), k();
+								},
+								children: [/* @__PURE__ */ h("option", {
+									value: 0,
+									children: e("aiContent.allCategories")
+								}), (ee.data?.items ?? []).map((e) => /* @__PURE__ */ h("option", {
+									value: e.id,
+									children: e.name
+								}, e.id))]
+							}),
+							/* @__PURE__ */ g("select", {
+								"aria-label": e("aiContent.filterBrand"),
+								className: "h-9 rounded-md border bg-background px-2 text-sm",
+								value: v,
+								onChange: (e) => {
+									y(Number(e.target.value)), k();
+								},
+								children: [/* @__PURE__ */ h("option", {
+									value: 0,
+									children: e("aiContent.allBrands")
+								}), (te.data?.items ?? []).map((e) => /* @__PURE__ */ h("option", {
+									value: e.id,
+									children: e.name
+								}, e.id))]
+							}),
+							/* @__PURE__ */ g("select", {
+								"aria-label": e("aiContent.filterStock"),
+								className: "h-9 rounded-md border bg-background px-2 text-sm",
+								value: b,
+								onChange: (e) => {
+									x(e.target.value), k();
+								},
+								children: [
+									/* @__PURE__ */ h("option", {
+										value: "",
+										children: e("aiContent.allStock")
+									}),
+									/* @__PURE__ */ h("option", {
+										value: "instock",
+										children: e("aiContent.stockIn")
+									}),
+									/* @__PURE__ */ h("option", {
+										value: "outofstock",
+										children: e("aiContent.stockOut")
+									}),
+									/* @__PURE__ */ h("option", {
+										value: "onbackorder",
+										children: e("aiContent.stockBackorder")
+									})
+								]
+							}),
+							/* @__PURE__ */ g("label", {
+								className: "space-y-1 text-sm",
+								children: [e("aiContent.queueLimit"), /* @__PURE__ */ h(K, {
+									type: "number",
+									min: 1,
+									max: 200,
+									value: S,
+									onChange: (e) => {
+										C(e.target.value), k();
+									},
+									onBlur: () => C(String(O))
+								})]
+							})
+						]
+					}),
+					ee.isError || te.isError ? /* @__PURE__ */ h("p", {
+						role: "alert",
+						className: "text-destructive text-sm",
+						children: e("aiContent.filtersFailed")
+					}) : null
+				]
+			})] }),
+			/* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.incompleteTitle") }) }), /* @__PURE__ */ g(G, {
+				className: "space-y-2",
+				children: [
+					(A.data?.items ?? []).map((t) => /* @__PURE__ */ g("div", {
+						className: "flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm last:border-0",
+						children: [/* @__PURE__ */ g("div", { children: [/* @__PURE__ */ h(_, {
+							className: "font-medium underline-offset-2 hover:underline",
+							to: `/shop/products/${t.id}`,
+							children: t.name
+						}), /* @__PURE__ */ h("div", {
+							className: "text-muted-foreground",
+							children: t.missing.map((t) => e(`aiContent.field.${t}`)).join("، ")
+						})] }), /* @__PURE__ */ g("div", {
+							className: "flex flex-wrap gap-2",
+							children: [
+								/* @__PURE__ */ h(V, {
+									size: "sm",
+									variant: "outline",
+									disabled: re.isPending || !r.length,
+									onClick: () => {
+										r.includes("image_seo") && !window.confirm(e("aiContent.imageSeoSharedConfirm")) || re.mutateAsync(t.id);
+									},
+									children: e("aiContent.generate")
+								}),
+								/* @__PURE__ */ h(V, {
+									size: "sm",
+									variant: "ghost",
+									disabled: M.isPending,
+									onClick: () => void M.mutateAsync(t.id),
+									children: e("aiContent.titleSuggestOne")
+								}),
+								/* @__PURE__ */ h("a", {
+									className: "inline-flex items-center rounded-md px-3 py-1 text-sm underline",
+									href: `https://torob.com/search/?query=${encodeURIComponent(t.name)}`,
+									target: "_blank",
+									rel: "noopener noreferrer",
+									children: e("aiContent.searchTorob")
+								})
+							]
+						})]
+					}, t.id)),
+					A.isFetching ? /* @__PURE__ */ h("p", {
+						className: "text-muted-foreground text-sm",
+						children: e("aiContent.incompleteLoading")
+					}) : null,
+					A.isError ? /* @__PURE__ */ g("p", {
+						role: "alert",
+						className: "text-destructive text-sm",
+						children: [
+							e("aiContent.incompleteError"),
+							" ",
+							/* @__PURE__ */ h("button", {
+								type: "button",
+								className: "underline",
+								onClick: () => void A.refetch(),
+								children: e("common.retry")
+							})
+						]
+					}) : null,
+					A.isSuccess && !A.isFetching && !A.data.criteria.length ? /* @__PURE__ */ h("p", {
+						className: "text-sm text-muted-foreground",
+						children: e("aiContent.noCriteria")
+					}) : null,
+					A.isSuccess && !A.isFetching && A.data.criteria.length > 0 && !A.data.items.length ? /* @__PURE__ */ h("p", {
+						className: "text-sm text-muted-foreground",
+						children: A.data.has_more ? e("aiContent.noIncompleteContinue") : e("aiContent.noIncompleteFiltered")
+					}) : null,
+					/* @__PURE__ */ g("div", {
+						className: "flex gap-2 pt-2",
+						children: [/* @__PURE__ */ h(V, {
+							size: "sm",
+							variant: "outline",
+							disabled: !E.length || A.isFetching,
+							onClick: () => {
+								T(E[E.length - 1]), D((e) => e.slice(0, -1));
+							},
+							children: e("aiContent.previousPage")
+						}), /* @__PURE__ */ h(V, {
+							size: "sm",
+							variant: "outline",
+							disabled: !A.data?.has_more || A.isFetching,
+							onClick: () => {
+								D((e) => [...e, w]), T(A.data?.next_cursor ?? w);
+							},
+							children: e("aiContent.nextPage")
+						})]
 					})
 				]
-			}) : null]
-		}), /* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.incompleteTitle") }) }), /* @__PURE__ */ g(G, {
-			className: "space-y-2",
-			children: [(r.data?.items ?? []).map((t) => /* @__PURE__ */ g("div", {
-				className: "flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm last:border-0",
-				children: [/* @__PURE__ */ g("div", { children: [/* @__PURE__ */ h(_, {
-					className: "font-medium underline-offset-2 hover:underline",
-					to: `/shop/products/${t.id}`,
-					children: t.name
-				}), /* @__PURE__ */ h("div", {
-					className: "text-muted-foreground",
-					children: t.missing.join(", ")
-				})] }), /* @__PURE__ */ h(V, {
-					size: "sm",
-					variant: "outline",
-					disabled: o.isPending,
-					onClick: () => void o.mutateAsync(t.id),
-					children: e("aiContent.generate")
-				})]
-			}, t.id)), r.data?.items?.length ? null : /* @__PURE__ */ h("p", {
-				className: "text-sm text-muted-foreground",
-				children: e("aiContent.noIncomplete")
-			})]
-		})] })]
+			})] })
+		]
 	});
 }
 //#endregion
@@ -5072,13 +5622,13 @@ function $({ className: e, size: t = "default", ...n }) {
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/components/AiCostCard.tsx
-var Qi = [
+var $i = [
 	"gpt-5.6-luna",
 	"gpt-5.6-terra",
 	"gpt-5.6-sol"
 ];
-function $i({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i }) {
-	let { t: a, i18n: o } = l(), s = o.language, c = e?.models ?? [], u = (t.gapgpt_model || e?.current.model || "").toLowerCase(), d = c.filter((e) => Qi.includes(e.id) || e.id === u || e.selected), f = c.filter((e) => !d.some((t) => t.id === e.id)), p = e?.entities.product, m = e?.entities.product_brand, _ = e?.entities.product_cat, v = e?.entities.blog;
+function ea({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i }) {
+	let { t: a, i18n: o } = l(), s = o.language, c = e?.models ?? [], u = (t.gapgpt_model || e?.current.model || "").toLowerCase(), d = c.filter((e) => $i.includes(e.id) || e.id === u || e.selected), f = c.filter((e) => !d.some((t) => t.id === e.id)), p = e?.entities.product, m = e?.entities.product_brand, _ = e?.entities.product_cat, v = e?.entities.blog;
 	return /* @__PURE__ */ g("div", {
 		className: "space-y-4",
 		children: [
@@ -5093,28 +5643,28 @@ function $i({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i 
 			p ? /* @__PURE__ */ g("div", {
 				className: "grid gap-2 sm:grid-cols-2 lg:grid-cols-4",
 				children: [
-					/* @__PURE__ */ h(ea, {
+					/* @__PURE__ */ h(ta, {
 						locale: s,
 						label: a("aiContent.settingsProduct"),
 						mid: p.cost_toman.mid,
 						hi: p.cost_toman.hi,
 						source: p.source
 					}),
-					/* @__PURE__ */ h(ea, {
+					/* @__PURE__ */ h(ta, {
 						locale: s,
 						label: a("aiContent.settingsBrand"),
 						mid: m?.cost_toman.mid ?? 0,
 						hi: m?.cost_toman.hi ?? 0,
 						source: m?.source ?? ""
 					}),
-					/* @__PURE__ */ h(ea, {
+					/* @__PURE__ */ h(ta, {
 						locale: s,
 						label: a("aiContent.settingsProductCat"),
 						mid: _?.cost_toman.mid ?? 0,
 						hi: _?.cost_toman.hi ?? 0,
 						source: _?.source ?? ""
 					}),
-					/* @__PURE__ */ h(ea, {
+					/* @__PURE__ */ h(ta, {
 						locale: s,
 						label: a("aiContent.settingsBlog"),
 						mid: v?.cost_toman.mid ?? 0,
@@ -5159,7 +5709,7 @@ function $i({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i 
 								children: a("aiContent.settingsBlog")
 							})
 						] })
-					}), /* @__PURE__ */ h("tbody", { children: d.map((e) => /* @__PURE__ */ h(ta, {
+					}), /* @__PURE__ */ h("tbody", { children: d.map((e) => /* @__PURE__ */ h(na, {
 						model: e,
 						selected: e.id === u,
 						locale: s,
@@ -5176,7 +5726,7 @@ function $i({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i 
 					className: "mt-3 overflow-x-auto",
 					children: /* @__PURE__ */ h("table", {
 						className: "w-full min-w-[720px] text-sm",
-						children: /* @__PURE__ */ h("tbody", { children: f.slice(0, 20).map((e) => /* @__PURE__ */ h(ta, {
+						children: /* @__PURE__ */ h("tbody", { children: f.slice(0, 20).map((e) => /* @__PURE__ */ h(na, {
 							model: e,
 							selected: e.id === u,
 							locale: s,
@@ -5261,7 +5811,7 @@ function $i({ estimate: e, draft: t, onPickModel: n, onUsdToToman: r, onRate: i 
 		]
 	});
 }
-function ea({ label: e, mid: t, hi: n, locale: r, source: i }) {
+function ta({ label: e, mid: t, hi: n, locale: r, source: i }) {
 	let { t: a } = l();
 	return /* @__PURE__ */ g("div", {
 		className: "rounded-lg border p-3",
@@ -5292,7 +5842,7 @@ function ea({ label: e, mid: t, hi: n, locale: r, source: i }) {
 		]
 	});
 }
-function ta({ model: e, selected: t, locale: n, onPick: r }) {
+function na({ model: e, selected: t, locale: n, onPick: r }) {
 	return /* @__PURE__ */ g("tr", {
 		className: `cursor-pointer border-t hover:bg-muted/50 ${t ? "bg-primary/10" : ""}`,
 		onClick: () => r(e.id),
@@ -5348,7 +5898,7 @@ function ta({ model: e, selected: t, locale: n, onPick: r }) {
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/pages/AiSettingsPage.tsx
-var na = [
+var ra = [
 	{
 		id: "product",
 		doKey: "do_product",
@@ -5440,7 +5990,7 @@ var na = [
 			"seo"
 		]
 	}
-], ra = [
+], ia = [
 	"professional",
 	"friendly",
 	"expert",
@@ -5450,7 +6000,7 @@ var na = [
 	"luxury",
 	"casual",
 	"enthusiastic"
-], ia = {
+], aa = {
 	short_description: ["paragraphs", "words"],
 	description: ["words", "paragraphs"],
 	ai_review_summary: ["words", "paragraphs"],
@@ -5459,7 +6009,7 @@ var na = [
 	excerpt: ["paragraphs", "words"],
 	content: ["words", "paragraphs"]
 };
-function aa() {
+function oa() {
 	let { t: e } = l(), t = f(), [n, r] = c(null), i = d({
 		queryKey: ["ai-content", "settings"],
 		queryFn: wr
@@ -5551,7 +6101,7 @@ function aa() {
 			t.setQueryData(["ai-content", "design-memory"], n), p.success(e("common.saved"));
 		},
 		onError: (t) => Y(e, t)
-	}), E = o(() => na.filter((e) => e.id !== "coffee" || !!n?.coffee_module), [n?.coffee_module]), D = o(() => [
+	}), E = o(() => ra.filter((e) => e.id !== "coffee" || !!n?.coffee_module), [n?.coffee_module]), D = o(() => [
 		{
 			id: "providers",
 			label: e("aiContent.settingsProviders")
@@ -5767,7 +6317,7 @@ function aa() {
 			}),
 			/* @__PURE__ */ g(H, {
 				id: "ai-sec-cost",
-				children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.settingsCost") }) }), /* @__PURE__ */ h(G, { children: /* @__PURE__ */ h($i, {
+				children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.settingsCost") }) }), /* @__PURE__ */ h(G, { children: /* @__PURE__ */ h(ea, {
 					estimate: x.data,
 					draft: n,
 					onPickModel: (e) => {
@@ -6346,8 +6896,8 @@ function aa() {
 						children: e("aiContent.settingsTonesHint")
 					}), /* @__PURE__ */ h("div", {
 						className: "grid gap-2 sm:grid-cols-2",
-						children: ra.map((t) => {
-							let r = n.tones ?? {}, i = !!r[t], a = ra.filter((e) => !!r[e]).length;
+						children: ia.map((t) => {
+							let r = n.tones ?? {}, i = !!r[t], a = ia.filter((e) => !!r[e]).length;
 							return /* @__PURE__ */ g("div", {
 								className: "flex items-center justify-between gap-3 rounded-md border px-3 py-2",
 								children: [/* @__PURE__ */ h(Z, {
@@ -6536,7 +7086,7 @@ function aa() {
 										enabled: !0,
 										length: 0,
 										unit: "words"
-									}, o = ia[i];
+									}, o = aa[i];
 									return /* @__PURE__ */ g("div", {
 										className: "grid grid-cols-[auto_1fr_auto] items-center gap-3 border-t px-3 py-2",
 										children: [
@@ -6783,8 +7333,8 @@ function aa() {
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/pages/AiTaxonomiesPage.tsx
-function oa() {
-	let { t: e, i18n: t } = l(), n = f(), [r, i] = c("blog"), a = d({
+function sa() {
+	let { t: e, i18n: t } = l(), n = f(), [r, i] = c("blog"), [a, o] = c(["description", "seo"]), s = d({
 		queryKey: [
 			"ai-content",
 			"suggest",
@@ -6792,31 +7342,31 @@ function oa() {
 		],
 		queryFn: () => ti(r)
 	});
-	X(a);
-	let o = d({
+	X(s);
+	let m = d({
 		queryKey: ["ai-content", "cost-estimate"],
 		queryFn: () => Er()
 	});
-	X(o);
-	let s = u({
+	X(m);
+	let _ = u({
 		mutationFn: () => ei(r),
 		onSuccess: () => {
 			p.success(e("aiContent.jobQueued")), setTimeout(() => void n.invalidateQueries({ queryKey: ["ai-content", "suggest"] }), 2500);
 		},
 		onError: (t) => Y(e, t)
-	}), m = u({
+	}), v = u({
 		mutationFn: () => ni(r),
 		onSuccess: (t) => p.success(e("aiContent.catsApplied", { count: t.count })),
 		onError: (t) => Y(e, t)
-	}), _ = u({
-		mutationFn: () => ri("product_cat"),
+	}), y = u({
+		mutationFn: () => ri("product_cat", void 0, a),
 		onSuccess: (t) => p.success(e("aiContent.batchQueued", { count: t.count })),
 		onError: (t) => Y(e, t)
-	}), v = u({
-		mutationFn: () => ri("product_brand"),
+	}), b = u({
+		mutationFn: () => ri("product_brand", void 0, a),
 		onSuccess: (t) => p.success(e("aiContent.batchQueued", { count: t.count })),
 		onError: (t) => Y(e, t)
-	}), y = d({
+	}), x = d({
 		queryKey: [
 			"ai-content",
 			"proposals",
@@ -6825,14 +7375,14 @@ function oa() {
 		queryFn: () => ii("catalog", "pending", 200),
 		refetchInterval: 4e3
 	});
-	X(y);
-	let b = u({
+	X(x);
+	let S = u({
 		mutationFn: () => ai("catalog"),
 		onSuccess: (t) => {
 			p.success(e("aiContent.batchQueued", { count: t.count })), n.invalidateQueries({ queryKey: ["ai-content"] });
 		},
 		onError: (t) => Y(e, t)
-	}), x = u({
+	}), C = u({
 		mutationFn: (e) => oi(e),
 		onSuccess: () => {
 			p.success(e("aiContent.proposalApplied")), n.invalidateQueries({ queryKey: [
@@ -6842,7 +7392,7 @@ function oa() {
 			] });
 		},
 		onError: (t) => Y(e, t)
-	}), S = u({
+	}), w = u({
 		mutationFn: () => si(500),
 		onSuccess: (t) => {
 			p.success(e("aiContent.catalogAppliedAll", {
@@ -6855,7 +7405,7 @@ function oa() {
 			] });
 		},
 		onError: (t) => Y(e, t)
-	}), C = u({
+	}), T = u({
 		mutationFn: (e) => ci(e),
 		onSuccess: () => void n.invalidateQueries({ queryKey: [
 			"ai-content",
@@ -6863,11 +7413,11 @@ function oa() {
 			"catalog"
 		] }),
 		onError: (t) => Y(e, t)
-	}), w = u({
-		mutationFn: () => ri("category"),
+	}), E = u({
+		mutationFn: () => ri("category", void 0, a),
 		onSuccess: (t) => p.success(e("aiContent.batchQueued", { count: t.count })),
 		onError: (t) => Y(e, t)
-	}), T = a.data?.suggestions?.categories ?? [];
+	}), D = s.data?.suggestions?.categories ?? [];
 	return /* @__PURE__ */ g("div", {
 		className: "space-y-4",
 		children: [
@@ -6890,27 +7440,27 @@ function oa() {
 						}),
 						/* @__PURE__ */ h(V, {
 							size: "sm",
-							onClick: () => void s.mutateAsync(),
-							disabled: s.isPending,
+							onClick: () => void _.mutateAsync(),
+							disabled: _.isPending,
 							children: e("aiContent.suggest")
 						}),
 						/* @__PURE__ */ h(V, {
 							size: "sm",
 							variant: "outline",
-							onClick: () => void m.mutateAsync(),
-							disabled: m.isPending || !T.length,
+							onClick: () => void v.mutateAsync(),
+							disabled: v.isPending || !D.length,
 							children: e("aiContent.applySuggestions")
 						}),
 						/* @__PURE__ */ h(V, {
 							size: "sm",
 							variant: "ghost",
-							onClick: () => void a.refetch(),
+							onClick: () => void s.refetch(),
 							children: e("common.refresh")
 						})
 					]
 				}), /* @__PURE__ */ g("div", {
 					className: "space-y-2",
-					children: [T.map((e, t) => /* @__PURE__ */ g("div", {
+					children: [D.map((e, t) => /* @__PURE__ */ g("div", {
 						className: "rounded-md border p-2 text-sm",
 						children: [
 							/* @__PURE__ */ h("div", {
@@ -6926,7 +7476,7 @@ function oa() {
 								children: e.children.join(" · ")
 							}) : null
 						]
-					}, `${e.name}-${t}`)), T.length ? null : /* @__PURE__ */ h("p", {
+					}, `${e.name}-${t}`)), D.length ? null : /* @__PURE__ */ h("p", {
 						className: "text-sm text-muted-foreground",
 						children: e("aiContent.noSuggestions")
 					})]
@@ -6943,20 +7493,20 @@ function oa() {
 						className: "flex flex-wrap gap-2",
 						children: [/* @__PURE__ */ h(V, {
 							size: "sm",
-							onClick: () => void b.mutateAsync(),
-							disabled: b.isPending,
+							onClick: () => void S.mutateAsync(),
+							disabled: S.isPending,
 							children: e("aiContent.catalogSuggestProducts")
-						}), (y.data?.items?.length ?? 0) > 0 ? /* @__PURE__ */ h(V, {
+						}), (x.data?.items?.length ?? 0) > 0 ? /* @__PURE__ */ h(V, {
 							size: "sm",
 							variant: "secondary",
-							disabled: S.isPending || x.isPending,
-							onClick: () => void S.mutateAsync(),
+							disabled: w.isPending || C.isPending,
+							onClick: () => void w.mutateAsync(),
 							children: e("aiContent.catalogApplyAll")
 						}) : null]
 					}),
 					/* @__PURE__ */ g("div", {
 						className: "space-y-2",
-						children: [(y.data?.items ?? []).map((t) => {
+						children: [(x.data?.items ?? []).map((t) => {
 							let n = t.proposed, r = [...(n.categories ?? []).map((e) => e.parent ? `${e.parent} › ${e.name}` : e.name || ""), ...(n.new_categories ?? []).map((e) => e.parent ? `${e.parent} › ${e.name}` : e.name || "")].filter(Boolean), i = n.brand || n.brand_name || "";
 							return /* @__PURE__ */ g("div", {
 								className: "flex flex-wrap items-start justify-between gap-2 border-b py-2 text-sm last:border-0",
@@ -6982,18 +7532,18 @@ function oa() {
 									children: [/* @__PURE__ */ h(V, {
 										size: "sm",
 										variant: "outline",
-										disabled: C.isPending,
-										onClick: () => void C.mutateAsync(t.id),
+										disabled: T.isPending,
+										onClick: () => void T.mutateAsync(t.id),
 										children: e("aiContent.proposalSkip")
 									}), /* @__PURE__ */ h(V, {
 										size: "sm",
-										disabled: x.isPending,
-										onClick: () => void x.mutateAsync(t.id),
+										disabled: C.isPending,
+										onClick: () => void C.mutateAsync(t.id),
 										children: e("aiContent.proposalApply")
 									})]
 								})]
 							}, t.id);
-						}), y.data?.items?.length ? null : /* @__PURE__ */ h("p", {
+						}), x.data?.items?.length ? null : /* @__PURE__ */ h("p", {
 							className: "text-sm text-muted-foreground",
 							children: e("aiContent.noCatalogProposals")
 						})]
@@ -7002,62 +7552,76 @@ function oa() {
 			})] }),
 			/* @__PURE__ */ g(H, { children: [/* @__PURE__ */ h(U, { children: /* @__PURE__ */ h(W, { children: e("aiContent.fillTerms") }) }), /* @__PURE__ */ g(G, {
 				className: "space-y-3",
-				children: [/* @__PURE__ */ g("p", {
-					className: "text-muted-foreground text-sm",
-					children: [
-						e("aiContent.costPerTerm"),
-						" ",
-						/* @__PURE__ */ h(Q, {
-							amount: o.data?.entities.product_cat?.cost_toman.mid ?? 0,
-							locale: t.language
-						}),
-						" · ",
-						e("aiContent.settingsBrand"),
-						" ",
-						/* @__PURE__ */ h(Q, {
-							amount: o.data?.entities.product_brand?.cost_toman.mid ?? 0,
-							locale: t.language
-						}),
-						" · ",
-						e("aiContent.settingsBlogCat"),
-						" ",
-						/* @__PURE__ */ h(Q, {
-							amount: o.data?.entities.blog_cat?.cost_toman.mid ?? 0,
-							locale: t.language
-						})
-					]
-				}), /* @__PURE__ */ g("div", {
-					className: "flex flex-wrap gap-2",
-					children: [
-						/* @__PURE__ */ h(V, {
-							size: "sm",
-							onClick: () => void _.mutateAsync(),
-							disabled: _.isPending,
-							children: e("aiContent.fillProductCats")
-						}),
-						/* @__PURE__ */ h(V, {
-							size: "sm",
-							variant: "outline",
-							onClick: () => void v.mutateAsync(),
-							disabled: v.isPending,
-							children: e("aiContent.fillBrands")
-						}),
-						/* @__PURE__ */ h(V, {
-							size: "sm",
-							variant: "outline",
-							onClick: () => void w.mutateAsync(),
-							disabled: w.isPending,
-							children: e("aiContent.fillBlogCats")
-						})
-					]
-				})]
+				children: [
+					/* @__PURE__ */ g("p", {
+						className: "text-muted-foreground text-sm",
+						children: [
+							e("aiContent.costPerTerm"),
+							" ",
+							/* @__PURE__ */ h(Q, {
+								amount: m.data?.entities.product_cat?.cost_toman.mid ?? 0,
+								locale: t.language
+							}),
+							" · ",
+							e("aiContent.settingsBrand"),
+							" ",
+							/* @__PURE__ */ h(Q, {
+								amount: m.data?.entities.product_brand?.cost_toman.mid ?? 0,
+								locale: t.language
+							}),
+							" · ",
+							e("aiContent.settingsBlogCat"),
+							" ",
+							/* @__PURE__ */ h(Q, {
+								amount: m.data?.entities.blog_cat?.cost_toman.mid ?? 0,
+								locale: t.language
+							})
+						]
+					}),
+					/* @__PURE__ */ h("div", {
+						className: "flex flex-wrap gap-3",
+						children: ["description", "seo"].map((t) => /* @__PURE__ */ g("label", {
+							className: "flex items-center gap-2 text-sm",
+							children: [/* @__PURE__ */ h("input", {
+								type: "checkbox",
+								checked: a.includes(t),
+								onChange: (e) => o((n) => e.target.checked ? [...n, t] : n.filter((e) => e !== t))
+							}), e(`aiContent.field.${t}`)]
+						}, t))
+					}),
+					/* @__PURE__ */ g("div", {
+						className: "flex flex-wrap gap-2",
+						children: [
+							/* @__PURE__ */ h(V, {
+								size: "sm",
+								onClick: () => void y.mutateAsync(),
+								disabled: y.isPending || !a.length,
+								children: e("aiContent.fillProductCats")
+							}),
+							/* @__PURE__ */ h(V, {
+								size: "sm",
+								variant: "outline",
+								onClick: () => void b.mutateAsync(),
+								disabled: b.isPending || !a.length,
+								children: e("aiContent.fillBrands")
+							}),
+							/* @__PURE__ */ h(V, {
+								size: "sm",
+								variant: "outline",
+								onClick: () => void E.mutateAsync(),
+								disabled: E.isPending || !a.length,
+								children: e("aiContent.fillBlogCats")
+							})
+						]
+					})
+				]
 			})] })
 		]
 	});
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/pages/AiTitlesPage.tsx
-function sa() {
+function ca() {
 	let { t: e } = l(), t = f(), [n, r] = c({}), i = d({
 		queryKey: [
 			"ai-content",
@@ -7187,17 +7751,17 @@ function sa() {
 }
 //#endregion
 //#region ../Modules/ai-content-module/client/module-entry.tsx
-var ca = {
+var la = {
 	"ai-content": Yi,
 	"ai-content/jobs": qi,
 	"ai-content/calendar": bi,
 	"ai-content/blog": _i,
-	"ai-content/products": Zi,
-	"ai-content/titles": sa,
+	"ai-content/products": Qi,
+	"ai-content/titles": ca,
 	"ai-content/pages": Xi,
-	"ai-content/taxonomies": oa,
+	"ai-content/taxonomies": sa,
 	"ai-content/attributes": gi,
-	"ai-content/settings": aa
-}, la = { routes: ca };
+	"ai-content/settings": oa
+}, ua = { routes: la };
 //#endregion
-export { la as default, ca as routes };
+export { ua as default, la as routes };
