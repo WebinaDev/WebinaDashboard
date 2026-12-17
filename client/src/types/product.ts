@@ -53,6 +53,8 @@ export type WfcpPrices = {
 }
 
 export type ProductSeo = {
+  rank_math_score?: number | null
+  rank_math_schema_status?: 'configured' | 'default' | 'not_detected' | 'unavailable'
   title?: string
   description?: string
   focus_keyword?: string

@@ -420,6 +420,14 @@ export function suggestAttrTemplate(catId: number) {
   })
 }
 
+export function fetchAttrDraftStatus(categoryIds: number[]) {
+  return apiFetch<{ ready_ids: number[] }>('ai-content/attribute-templates/draft-status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ category_ids: categoryIds }),
+  })
+}
+
 export function fetchAttrDraft(catId: number) {
   return apiFetch<{
     product_cat_id: number

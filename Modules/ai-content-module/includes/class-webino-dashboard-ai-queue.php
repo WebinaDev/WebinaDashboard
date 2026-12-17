@@ -13,6 +13,62 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Enqueue and process generation jobs.
  */
 final class Webino_Dashboard_AI_Queue {
+	public static function verified_product_source( $context ) {
+		$notes = str_replace( '\\/', '/', (string) ( $context['research_notes'] ?? '' ) );
+		preg_match_all( '~https?://[^\s<>"\x27]+~i', $notes, $matches );
+		$brands = array();
+		foreach ( (array) ( $context['brands'] ?? array() ) as $brand ) {
+			$label = strtolower( preg_replace( '/[^a-z0-9]/i', '', (string) ( $brand['name'] ?? '' ) ) );
+			if ( strlen( $label ) >= 3 ) {
+				$brands[] = $label;
+			}
+		}
+		$product_slug = basename( rtrim( (string) wp_parse_url( (string) ( $context['product_url'] ?? '' ), PHP_URL_PATH ), '/' ) );
+		foreach ( array( $context['english_name'] ?? '', $product_slug ) as $identity ) {
+			if ( preg_match( '/[a-z][a-z0-9]{3,}/i', (string) $identity, $match ) ) {
+				$brands[] = strtolower( $match[0] );
+			}
+		}
+		$site_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+		foreach ( array_slice( array_unique( $matches[0] ), 0, 5 ) as $candidate ) {
+			$url = esc_url_raw( rtrim( $candidate, '.,;:!?)]}' ) );
+			$parts = wp_parse_url( $url );
+			$host = strtolower( (string) ( $parts['host'] ?? '' ) );
+			if ( ! $host || empty( $parts['path'] ) || '/' === $parts['path'] || isset( $parts['user'] ) || isset( $parts['pass'] ) || $host === $site_host || ( $site_host && substr( $host, -strlen( '.' . $site_host ) ) === '.' . $site_host ) || preg_match( '/(?:^|\.)(?:amazon|ebay|aliexpress|digikala|walmart)\./i', $host ) ) {
+				continue;
+			}
+			$brand_match = (bool) preg_match( '/(?:^|\.)wikipedia\.org$/i', $host );
+			foreach ( $brands as $brand ) {
+				if ( preg_match( '/(?:^|\.)' . preg_quote( $brand, '/' ) . '\.(?:com|org|net|[a-z]{2}|co\.[a-z]{2})$/i', $host ) ) {
+					$brand_match = true;
+					break;
+				}
+			}
+			if ( ! $brand_match ) {
+				continue;
+			}
+			$response = wp_safe_remote_get( $url, array( 'timeout' => 8, 'redirection' => 3, 'limit_response_size' => 262144 ) );
+			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+				continue;
+			}
+			$body = html_entity_decode( wp_strip_all_tags( wp_remote_retrieve_body( $response ) ), ENT_QUOTES, 'UTF-8' );
+			foreach ( array( $context['english_name'] ?? '', $context['sku'] ?? '' ) as $identity ) {
+				$identity = trim( (string) $identity );
+				if ( strlen( $identity ) >= 5 && false !== stripos( $body, $identity ) ) {
+					return $url;
+				}
+			}
+			$product_path = (string) wp_parse_url( (string) ( $context['product_url'] ?? '' ), PHP_URL_PATH );
+			preg_match_all( '/[a-z0-9]{4,}/i', $product_path, $product_words );
+			preg_match_all( '/[a-z0-9]{4,}/i', (string) $parts['path'], $source_words );
+			$common_words = array_intersect( array_map( 'strtolower', $product_words[0] ), array_map( 'strtolower', $source_words[0] ) );
+			$common_words = array_diff( $common_words, array( 'product', 'products', 'shop', 'store' ) );
+			if ( count( array_unique( $common_words ) ) >= 2 ) {
+				return $url;
+			}
+		}
+		return '';
+	}
 
 	const HOOK       = 'webino_dashboard_ai_content_process_job';
 	const CRON_DAILY = 'webino_dashboard_ai_content_daily';
@@ -1283,6 +1339,7 @@ final class Webino_Dashboard_AI_Queue {
 		$ctx = array(
 			'id'                  => (int) $product_id,
 			'name'                => $p->get_name(),
+			'product_url'         => get_permalink( (int) $product_id ),
 			'sku'                 => $p->get_sku(),
 			'english_name'        => (string) get_post_meta( (int) $product_id, '_ishop_english_name', true ),
 			'short_description'   => $p->get_short_description(),
@@ -1328,6 +1385,11 @@ final class Webino_Dashboard_AI_Queue {
 		$research = Webino_Dashboard_AI_Providers::research_product( $ctx );
 		self::remember_usage( $research['result'] );
 		$ctx['research_notes'] = (string) ( $research['notes'] ?? '' );
+		$source_url = '';
+		$source_requested = ( null === $selected_fields || in_array( 'description', $selected_fields, true ) ) && Webino_Dashboard_AI_Content_Settings::field_enabled( 'product', 'description' );
+		if ( $source_requested ) {
+			$source_url = self::verified_product_source( $ctx );
+		}
 
 		$schema = Webino_Dashboard_AI_Prompts::product_schema();
 		if ( null !== $selected_fields ) {
@@ -1373,6 +1435,9 @@ final class Webino_Dashboard_AI_Queue {
 		}
 
 		$data = $result['data'];
+		if ( '' !== $source_url && empty( trim( (string) ( $data['description'] ?? '' ) ) ) ) {
+			return new WP_Error( 'ai_empty_description', __( 'The AI did not return a product description.', 'webino-dashboard' ) );
+		}
 		self::set_phase( 'writing' );
 		$stop = self::abort_if_cancelled();
 		if ( is_wp_error( $stop ) ) {
@@ -1387,6 +1452,7 @@ final class Webino_Dashboard_AI_Queue {
 				'attribute_ids' => $attr_ids,
 				'related_ids'   => wp_list_pluck( $related, 'id' ),
 				'related_links' => $related,
+				'source_url'    => $source_url,
 				'gallery_ids'   => wp_list_pluck( $gallery, 'id' ),
 				'image_ids'     => wp_list_pluck( $image_parts, 'id' ),
 				'set_status'    => ! empty( $payload['set_status'] ),
@@ -1399,6 +1465,10 @@ final class Webino_Dashboard_AI_Queue {
 		}
 
 		$summary = 'Product #' . $product_id . ' updated';
+		if ( $source_requested && '' === $source_url ) {
+			$locale = function_exists( 'determine_locale' ) ? determine_locale() : get_locale();
+			$summary .= ' — ' . ( 0 === strpos( $locale, 'fa' ) ? 'منبع خارجی مطابق محصول پیدا نشد؛ می‌توانید آن را دستی اضافه کنید.' : 'No matching external source was found; add one manually.' );
+		}
 		if ( null !== $selected_fields && in_array( 'image_seo', $selected_fields, true ) ) {
 			$summary .= ' (images: ' . count( $image_parts ) . '/' . count( $image_ids ) . ')';
 		}

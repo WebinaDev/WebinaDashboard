@@ -116,7 +116,7 @@ final class Webino_Dashboard_AI_Attributes {
 			}
 
 			if ( $existing_id <= 0 ) {
-				$existing_id = (int) wc_create_attribute(
+				$created = wc_create_attribute(
 					array(
 						'name'         => $label,
 						'slug'         => $slug,
@@ -125,6 +125,10 @@ final class Webino_Dashboard_AI_Attributes {
 						'has_archives' => false,
 					)
 				);
+				if ( is_wp_error( $created ) ) {
+					continue;
+				}
+				$existing_id = (int) $created;
 				if ( $existing_id <= 0 ) {
 					continue;
 				}
@@ -162,6 +166,10 @@ final class Webino_Dashboard_AI_Attributes {
 		$table = Webino_Dashboard_AI_Content_Db::table( 'attr_templates' );
 		$now   = current_time( 'mysql', true );
 		$existing = self::get_template( (int) $product_cat_id );
+		if ( $existing && ! empty( $existing['attribute_ids'] ) ) {
+			$attribute_ids = array_values( array_unique( array_merge( $existing['attribute_ids'], $attribute_ids ) ) );
+			$labels = self::labels_for_ids( $attribute_ids );
+		}
 
 		$data = array(
 			'product_cat_id' => (int) $product_cat_id,

@@ -172,11 +172,12 @@ final class Webino_Dashboard_AI_Providers {
 		if ( '' === $name ) {
 			return $empty;
 		}
-		$system = 'You research product facts for an e-commerce writer. Search the public web about this exact product when possible. Return concise factual notes only (origin, composition, typical use, comparable products). If a fact is unknown, write unknown. Do not invent specifications.';
+		$system = 'Research this exact product on the public web. Return concise factual notes and the exact URL of the official manufacturer product page, including Iranian manufacturers when applicable. If no manufacturer page is found, use a reputable non-retail source about the product. Do not use shops or marketplaces. If the URL or a fact is unknown, say unknown. Never invent URLs or specifications.';
 		$user   = wp_json_encode(
 			array(
 				'product_name' => $name,
 				'english_name' => $ctx['english_name'] ?? '',
+				'product_url'  => $ctx['product_url'] ?? '',
 				'sku'          => $ctx['sku'] ?? '',
 				'brands'       => $ctx['brands'] ?? array(),
 				'categories'   => $ctx['categories'] ?? array(),

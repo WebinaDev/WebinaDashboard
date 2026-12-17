@@ -11,6 +11,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import type { ProductSeo } from '@/types/product'
+import { savedRankMathScore } from '@/lib/product-seo-score'
+import { formatNumber } from '@/lib/formatNumber'
 import { cn } from '@/lib/utils'
 
 const RM = {
@@ -66,7 +68,7 @@ export function ProductRankMathPanel({
   onSlugChange,
   onSlugTouched,
 }: ProductRankMathPanelProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   const vars = useMemo(
     () => ({
@@ -105,7 +107,7 @@ export function ProductRankMathPanel({
     ]
   }, [focus, resolvedTitle, resolvedDesc, slug, contentText, t])
 
-  const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100)
+  const score = savedRankMathScore(rankMathAvailable, seo.rank_math_score)
   const robots = seo.robots ?? []
 
   function patch(partial: Partial<ProductSeo>) {
@@ -141,15 +143,15 @@ export function ProductRankMathPanel({
         <div className="flex items-center gap-3">
           <div
             className="relative grid size-12 place-items-center rounded-full bg-white/15 text-sm font-bold"
-            style={{ boxShadow: `inset 0 0 0 3px ${scoreColor(score)}` }}
+            style={{ boxShadow: `inset 0 0 0 3px ${score === null ? '#94a3b8' : scoreColor(score)}` }}
           >
-            {score}
+            {score === null ? '—' : formatNumber(score, i18n.language)}
           </div>
           <div>
             <CardTitle className="text-base font-semibold tracking-tight">
               {t('products.seo.panelTitle')}
             </CardTitle>
-            <p className="text-xs text-white/80">{t('products.seo.scoreHint', { score })}</p>
+            <p className="text-xs text-white/80">{score === null ? t('products.seo.rankMathScoreUnavailable') : t('products.seo.rankMathSavedScore', { score: formatNumber(score, i18n.language) })}</p>
           </div>
         </div>
         {!rankMathAvailable ? (
@@ -376,6 +378,7 @@ export function ProductRankMathPanel({
           </TabsContent>
 
           <TabsContent value="schema" className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t(`products.seo.schemaStatus.${seo.rank_math_schema_status || 'unavailable'}`)}</p>
             <div className="space-y-2">
               <Label>{t('products.seo.schemaType')}</Label>
               <Input

@@ -67,8 +67,10 @@ final class Webino_Dashboard_AI_Seo_Gate {
 			}
 		}
 
-		if ( $main_on && $words < max( 50, (int) ( $min * 0.7 ) ) ) {
-			return new WP_Error( 'ai_thin', sprintf( /* translators: %d: word count */ __( 'Content too thin (%d words).', 'webino-dashboard' ), $words ) );
+		$required_words = 'product' === $type ? max( 900, $min ) : max( 50, (int) ( $min * 0.7 ) );
+		$measured_words = 'product' === $type ? self::word_count( self::strip( $content ) ) : $words;
+		if ( $main_on && $measured_words < $required_words ) {
+			return new WP_Error( 'ai_thin', sprintf( /* translators: %d: word count */ __( 'Content too thin (%d words).', 'webino-dashboard' ), $measured_words ) );
 		}
 
 		if ( $main_on && ! empty( $settings['require_site_name'] ) && '' !== $site_name ) {
@@ -127,9 +129,11 @@ final class Webino_Dashboard_AI_Seo_Gate {
 			);
 		}
 
-		$dup = self::check_duplicate_focus( $focus, (string) ( $ctx['exclude_type'] ?? '' ), (int) ( $ctx['exclude_id'] ?? 0 ) );
-		if ( is_wp_error( $dup ) ) {
-			return $dup;
+		if ( 'product' !== $type ) {
+			$dup = self::check_duplicate_focus( $focus, (string) ( $ctx['exclude_type'] ?? '' ), (int) ( $ctx['exclude_id'] ?? 0 ) );
+			if ( is_wp_error( $dup ) ) {
+				return $dup;
+			}
 		}
 
 		return true;

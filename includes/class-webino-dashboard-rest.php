@@ -2873,22 +2873,47 @@ class Webino_Dashboard_REST {
 		if ( '' === $schema_type ) {
 			$schema_type = 'product';
 		}
+		$score = get_post_meta( $id, 'rank_math_seo_score', true );
+		$schema_status = 'unavailable';
+		if ( class_exists( '\\RankMath\\Schema\\DB' ) ) {
+			$schema_status = 'not_detected';
+			$schemas = \RankMath\Schema\DB::get_schemas( $id );
+			foreach ( (array) $schemas as $schema ) {
+				$types = (array) ( $schema['@type'] ?? array() );
+				if ( array_intersect( $types, array( 'Product', 'WooCommerceProduct' ) ) ) {
+					$schema_status = 'configured';
+					break;
+				}
+			}
+			if ( empty( $schemas ) && class_exists( '\\RankMath\\Helper' ) && is_callable( array( '\\RankMath\\Helper', 'get_default_schema_type' ) ) ) {
+				$default_schema = strtolower( (string) \RankMath\Helper::get_default_schema_type( $id ) );
+				if ( in_array( $default_schema, array( 'product', 'woocommerceproduct' ), true ) ) {
+					$schema_status = 'default';
+				}
+			}
+		}
+		$seo_meta = static function ( $rank_math_key, $yoast_key ) use ( $id ) {
+			$value = (string) get_post_meta( $id, $rank_math_key, true );
+			return '' !== $value ? $value : (string) get_post_meta( $id, $yoast_key, true );
+		};
 
 		return array(
-			'title'               => (string) get_post_meta( $id, 'rank_math_title', true ),
-			'description'         => (string) get_post_meta( $id, 'rank_math_description', true ),
-			'focus_keyword'       => (string) get_post_meta( $id, 'rank_math_focus_keyword', true ),
+			'rank_math_score'     => is_numeric( $score ) && (float) $score >= 0 && (float) $score <= 100 ? (int) $score : null,
+			'rank_math_schema_status' => $schema_status,
+			'title'               => $seo_meta( 'rank_math_title', '_yoast_wpseo_title' ),
+			'description'         => $seo_meta( 'rank_math_description', '_yoast_wpseo_metadesc' ),
+			'focus_keyword'       => $seo_meta( 'rank_math_focus_keyword', '_yoast_wpseo_focuskw' ),
 			'canonical_url'       => (string) get_post_meta( $id, 'rank_math_canonical_url', true ),
 			'robots'              => array_values( array_map( 'strval', $robots ) ),
 			'advanced_robots'     => $advanced,
 			'breadcrumb_title'    => (string) get_post_meta( $id, 'rank_math_breadcrumb_title', true ),
 			'pillar_content'      => 'on' === (string) get_post_meta( $id, 'rank_math_pillar_content', true ) || '1' === (string) get_post_meta( $id, 'rank_math_pillar_content', true ),
-			'facebook_title'      => (string) get_post_meta( $id, 'rank_math_facebook_title', true ),
-			'facebook_description'=> (string) get_post_meta( $id, 'rank_math_facebook_description', true ),
-			'facebook_image'      => (string) get_post_meta( $id, 'rank_math_facebook_image', true ),
-			'twitter_title'       => (string) get_post_meta( $id, 'rank_math_twitter_title', true ),
-			'twitter_description' => (string) get_post_meta( $id, 'rank_math_twitter_description', true ),
-			'twitter_image'       => (string) get_post_meta( $id, 'rank_math_twitter_image', true ),
+			'facebook_title'      => $seo_meta( 'rank_math_facebook_title', '_yoast_wpseo_opengraph-title' ),
+			'facebook_description'=> $seo_meta( 'rank_math_facebook_description', '_yoast_wpseo_opengraph-description' ),
+			'facebook_image'      => $seo_meta( 'rank_math_facebook_image', '_yoast_wpseo_opengraph-image' ),
+			'twitter_title'       => $seo_meta( 'rank_math_twitter_title', '_yoast_wpseo_twitter-title' ),
+			'twitter_description' => $seo_meta( 'rank_math_twitter_description', '_yoast_wpseo_twitter-description' ),
+			'twitter_image'       => $seo_meta( 'rank_math_twitter_image', '_yoast_wpseo_twitter-image' ),
 			'twitter_card_type'   => (string) get_post_meta( $id, 'rank_math_twitter_card_type', true ) ?: 'summary_large_image',
 			'schema_type'         => $schema_type,
 			'gtin'                => (string) get_post_meta( $id, 'rank_math_snippet_product_gtin', true ),
@@ -3019,6 +3044,17 @@ class Webino_Dashboard_REST {
 			'sku_override'         => 'rank_math_snippet_product_sku',
 			'brand'                => 'rank_math_snippet_product_brand',
 		);
+		$yoast_map = array(
+			'title' => '_yoast_wpseo_title',
+			'description' => '_yoast_wpseo_metadesc',
+			'focus_keyword' => '_yoast_wpseo_focuskw',
+			'facebook_title' => '_yoast_wpseo_opengraph-title',
+			'facebook_description' => '_yoast_wpseo_opengraph-description',
+			'facebook_image' => '_yoast_wpseo_opengraph-image',
+			'twitter_title' => '_yoast_wpseo_twitter-title',
+			'twitter_description' => '_yoast_wpseo_twitter-description',
+			'twitter_image' => '_yoast_wpseo_twitter-image',
+		);
 		foreach ( $string_map as $key => $meta_key ) {
 			if ( ! array_key_exists( $key, $seo ) ) {
 				continue;
@@ -3031,6 +3067,9 @@ class Webino_Dashboard_REST {
 				$val = esc_url_raw( (string) $seo[ $key ] );
 			}
 			$p->update_meta_data( $meta_key, $val );
+			if ( isset( $yoast_map[ $key ] ) ) {
+				$p->update_meta_data( $yoast_map[ $key ], $val );
+			}
 		}
 		if ( array_key_exists( 'pillar_content', $seo ) ) {
 			$p->update_meta_data( 'rank_math_pillar_content', ! empty( $seo['pillar_content'] ) ? 'on' : 'off' );

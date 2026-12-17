@@ -3,7 +3,7 @@
  * Plugin Name:       وبینو وان | داشبورد هوشمند مدیریت وردپرس و فروشگاه ووکامرس
  * Plugin URI:        https://webina.dev
  * Description:       webinoone — داشبورد هوشمند مدیریت وردپرس و فروشگاه ووکامرس.
- * Version:           0.10.12
+ * Version:           0.10.20
  * Author:            Webina Agency
  * Author URI:        https://webina.dev
  * Text Domain:       webino-dashboard
@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBINO_DASHBOARD_VERSION', '0.10.12' );
+define( 'WEBINO_DASHBOARD_VERSION', '0.10.20' );
 define( 'WEBINO_DASHBOARD_FILE', __FILE__ );
 define( 'WEBINO_DASHBOARD_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBINO_DASHBOARD_URL', plugin_dir_url( __FILE__ ) );

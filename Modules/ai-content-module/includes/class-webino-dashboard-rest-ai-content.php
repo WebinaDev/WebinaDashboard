@@ -260,6 +260,12 @@ final class Webino_Dashboard_REST_AI_Content {
 
 		register_rest_route(
 			self::NS,
+			'/ai-content/attribute-templates/draft-status',
+			array_merge( $terms, array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'attr_draft_status' ) ) )
+		);
+
+		register_rest_route(
+			self::NS,
 			'/ai-content/attribute-templates/(?P<cat_id>\d+)/suggest',
 			array_merge( $terms, array( 'methods' => 'POST', 'callback' => array( __CLASS__, 'attr_suggest' ) ) )
 		);
@@ -1183,6 +1189,25 @@ final class Webino_Dashboard_REST_AI_Content {
 	 */
 	public static function attr_list() {
 		return new WP_REST_Response( Webino_Dashboard_AI_Attributes::list_templates() );
+	}
+
+	public static function attr_draft_status( $request ) {
+		$body = $request->get_json_params();
+		$ids = is_array( $body ) && isset( $body['category_ids'] ) && is_array( $body['category_ids'] ) ? $body['category_ids'] : array();
+		if ( count( $ids ) > 100 ) {
+			return new WP_Error( 'too_many_categories', __( 'Invalid request body.', 'webino-dashboard' ), array( 'status' => 400 ) );
+		}
+		$ready = array();
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+			if ( $id < 1 ) {
+				continue;
+			}
+			$draft = get_transient( 'webino_ai_attr_draft_' . $id );
+			if ( is_array( $draft ) && ! empty( $draft['attributes'] ) && is_array( $draft['attributes'] ) ) {
+				$ready[] = $id;
+			}
+		}
+		return new WP_REST_Response( array( 'ready_ids' => $ready ) );
 	}
 
 	/**

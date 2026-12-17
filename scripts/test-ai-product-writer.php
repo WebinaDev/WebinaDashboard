@@ -8,11 +8,12 @@ class WC_Product {
 	public $categories = array( 2 );
 	public $meta = array();
 	public function get_name() { return $this->name; }
+	public function get_sku() { return ''; }
 	public function get_image_id() { return 9; }
 	public function get_gallery_image_ids() { return array( 10 ); }
 	public function get_description() { return $this->description; }
 	public function get_short_description() { return $this->short; }
-	public function get_meta( $key, $single = true ) { return ''; }
+	public function get_meta( $key, $single = true ) { return $this->meta[ $key ] ?? ''; }
 	public function set_name( $value ) { $this->name = $value; }
 	public function set_short_description( $value ) { $this->short = $value; }
 	public function set_description( $value ) { $this->description = $value; }
@@ -29,7 +30,12 @@ class Webino_Dashboard_AI_Content_Settings {
 	public static function entity_for_type( $entity ) { return $entity; }
 }
 class Webino_Dashboard_REST {
-	public static function apply_product_seo( $product, $seo ) { $product->meta['rank_math_title'] = $seo['title']; }
+	public static function apply_product_seo( $product, $seo ) {
+		foreach ( $seo as $key => $value ) { $product->meta[ 'rank_math_' . $key ] = $value; }
+		foreach ( array( 'focus_keyword' => '_yoast_wpseo_focuskw', 'twitter_description' => '_yoast_wpseo_twitter-description' ) as $key => $meta_key ) {
+			if ( isset( $seo[ $key ] ) ) { $product->meta[ $meta_key ] = $seo[ $key ]; }
+		}
+	}
 	public static function apply_product_ishop( $product, $ishop ) { $product->meta['_ishop_english_name'] = $ishop['english_name']; }
 }
 class Webino_Dashboard_AI_Seo_Gate { public static function record_run( ...$args ) {} }
@@ -51,6 +57,7 @@ function update_post_meta( $id, $key, $value ) { $GLOBALS['image_meta'][ $id ][ 
 function wp_update_post( $value, $error = false ) { $GLOBALS['image_posts'][] = $value; return $value['ID']; }
 function wp_kses_post( $value ) { return $value; }
 function esc_url( $value ) { return $value; }
+function esc_url_raw( $value ) { return $value; }
 function esc_html( $value ) { return htmlspecialchars( $value, ENT_QUOTES ); }
 function is_wp_error( $value ) { return false; }
 function taxonomy_exists( $taxonomy ) { return true; }
@@ -69,14 +76,29 @@ $data = array(
 	'short_description' => 'Summary', 'tags' => array( 'tag' ), 'categories' => array( 'category' ),
 	'brands' => array( 'brand' ), 'seo' => array( 'title' => 'SEO title', 'description' => 'SEO description', 'focus_keyword' => 'keyword' ),
 );
-$opts = array( 'gallery_ids' => array( 9 ), 'related_links' => array( array( 'name' => 'Related', 'url' => 'https://example.local/product' ) ) );
+$opts = array( 'gallery_ids' => array( 9 ), 'related_links' => array( array( 'name' => 'Related', 'url' => 'https://example.local/product' ) ), 'source_url' => 'https://schon.ir/product/hydrating-cream/' );
 Webino_Dashboard_AI_Writer::apply_product( 10, $data, $opts );
 $product = $GLOBALS['product'];
-if ( $product->tags !== array( 1, 3 ) || $product->categories !== array( 2, 4 ) || $GLOBALS['brand_terms'] !== array( array( 5 ), true ) || $product->meta['_yoast_wpseo_focuskw'] !== 'keyword' || $product->meta['rank_math_title'] !== 'SEO title' || strpos( $product->description, 'gallery.jpg' ) === false || strpos( $product->description, 'https://example.local/product' ) === false ) {
+if ( $product->tags !== array( 1, 3 ) || $product->categories !== array( 2, 4 ) || $GLOBALS['brand_terms'] !== array( array( 5 ), true ) || $product->meta['_yoast_wpseo_focuskw'] !== 'keyword' || $product->meta['rank_math_title'] !== 'Original' || strpos( $product->description, 'gallery.jpg' ) === false || strpos( $product->description, 'https://example.local/product' ) === false ) {
 	fwrite( STDERR, "AI product writer failed\n" );
 	exit( 1 );
 }
 echo "AI product writer passed\n";
+if ( $product->meta['rank_math_facebook_description'] !== 'SEO description' || $product->meta['_yoast_wpseo_twitter-description'] !== 'SEO description' || $product->meta['rank_math_facebook_image'] !== 'https://example.local/gallery.jpg' ) {
+	fwrite( STDERR, "Social metadata was not populated from product data\n" );
+	exit( 1 );
+}
+$product->meta['rank_math_facebook_title'] = 'Existing social title';
+if ( false === strpos( $product->description, '<a href="https://schon.ir/product/hydrating-cream/">' ) ) {
+	fwrite( STDERR, "Manufacturer link was not written as a normal external link\n" );
+	exit( 1 );
+}
+$product->name = 'کرم آبرسان شون حاوی عصاره آلوئه‌ورا حجم ۵۰ میلی‌لیتر';
+Webino_Dashboard_AI_Writer::apply_product( 10, array( 'seo' => array( 'title' => 'کرم آبرسان شون', 'focus_keyword' => 'کرم آبرسان شون' ) ), array( 'fields' => array( 'seo' ) ) );
+if ( $product->meta['rank_math_title'] !== 'کرم آبرسان شون حاوی عصاره آلوئه‌ورا حجم 50 میلی‌لیتر' || $product->meta['rank_math_facebook_title'] !== 'Existing social title' ) {
+	fwrite( STDERR, "Product SEO title did not preserve the original name and normalize digits\n" );
+	exit( 1 );
+}
 $before_description = $product->description;
 $before_tags = $product->tags;
 Webino_Dashboard_AI_Writer::apply_product( 10, array( 'name' => 'Selected name', 'description' => 'Unexpected', 'tags' => array( 'unexpected' ) ), array( 'fields' => array( 'name' ) ) );

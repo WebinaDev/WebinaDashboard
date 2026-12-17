@@ -71,6 +71,45 @@ final class Webino_Dashboard_AI_Writer {
 			$allowed_images = array_values( array_intersect( $allowed_images, array_map( 'intval', $opts['image_ids'] ) ) );
 		}
 		$name   = $on( 'name' ) ? sanitize_text_field( (string) ( $data['name'] ?? $p->get_name() ) ) : $p->get_name();
+		$original_name = (string) $p->get_name();
+		$digits = array_combine( array( '۰','۱','۲','۳','۴','۵','۶','۷','۸','۹','٠','١','٢','٣','٤','٥','٦','٧','٨','٩' ), array_merge( range( 0, 9 ), range( 0, 9 ) ) );
+		$seo = $on( 'seo' ) ? self::normalize_seo( $data, 'product', $name ) : array();
+		if ( $seo ) {
+			$product_title = strtr( $original_name, $digits );
+			$seo_title = strtr( str_replace( array( '%%title%%', '%title%' ), $product_title, (string) $seo['title'] ), $digits );
+			if ( '' !== $product_title && false === strpos( $seo_title, $product_title ) ) {
+				$seo_title = $product_title;
+			}
+			if ( ! preg_match( '/[0-9]/', $product_title ) ) {
+				$sku = strtr( (string) $p->get_sku(), $digits );
+				if ( preg_match( '/[0-9]/', $sku ) && ! preg_match( '/[0-9]/', $seo_title ) ) {
+					$seo_title .= ' - ' . $sku;
+				}
+			}
+			$seo['title'] = $seo_title;
+			$yoast_social = array( 'facebook_title' => '_yoast_wpseo_opengraph-title', 'facebook_description' => '_yoast_wpseo_opengraph-description', 'facebook_image' => '_yoast_wpseo_opengraph-image', 'twitter_title' => '_yoast_wpseo_twitter-title', 'twitter_description' => '_yoast_wpseo_twitter-description', 'twitter_image' => '_yoast_wpseo_twitter-image' );
+			foreach ( array( 'facebook_title' => 'title', 'twitter_title' => 'title', 'facebook_description' => 'description', 'twitter_description' => 'description' ) as $social_key => $fallback_key ) {
+				if ( empty( $seo[ $social_key ] ) ) {
+					$existing = (string) $p->get_meta( 'rank_math_' . $social_key, true ) ?: (string) $p->get_meta( $yoast_social[ $social_key ], true );
+					if ( '' !== $existing ) {
+						unset( $seo[ $social_key ] );
+					} elseif ( ! empty( $seo[ $fallback_key ] ) ) {
+						$seo[ $social_key ] = $seo[ $fallback_key ];
+					}
+				}
+			}
+			$image = $p->get_image_id() ? wp_get_attachment_image_url( $p->get_image_id(), 'full' ) : false;
+			foreach ( array( 'facebook_image', 'twitter_image' ) as $social_key ) {
+				if ( empty( $seo[ $social_key ] ) ) {
+					$existing = (string) $p->get_meta( 'rank_math_' . $social_key, true ) ?: (string) $p->get_meta( $yoast_social[ $social_key ], true );
+					if ( '' !== $existing ) {
+						unset( $seo[ $social_key ] );
+					} elseif ( $image ) {
+						$seo[ $social_key ] = $image;
+					}
+				}
+			}
+		}
 		$short  = $on( 'short_description' ) ? (string) ( $data['short_description'] ?? '' ) : '';
 		$desc   = $on( 'description' ) ? (string) ( $data['description'] ?? '' ) : '';
 		$english = '';
@@ -105,6 +144,9 @@ final class Webino_Dashboard_AI_Writer {
 		}
 		if ( $desc ) {
 			$desc = wp_kses_post( $desc );
+			if ( ! empty( $opts['source_url'] ) ) {
+				$desc .= '<p><a href="' . esc_url( (string) $opts['source_url'] ) . '">' . esc_html( $original_name ) . '</a></p>';
+			}
 			$related_links = isset( $opts['related_links'] ) && is_array( $opts['related_links'] ) ? $opts['related_links'] : array();
 			$has_related_link = false;
 			foreach ( $related_links as $related ) {
@@ -123,7 +165,8 @@ final class Webino_Dashboard_AI_Writer {
 				if ( ! $image_url || false !== strpos( $desc, $image_url ) ) {
 					continue;
 				}
-				$image = wp_get_attachment_image( (int) $gallery_id, 'large', false, array( 'loading' => 'lazy' ) );
+			$image_alt = sanitize_text_field( (string) ( $data['seo']['focus_keyword'] ?? $data['focus_keyword'] ?? $name ) );
+			$image = wp_get_attachment_image( (int) $gallery_id, 'large', false, array( 'loading' => 'lazy', 'alt' => $image_alt ) );
 				if ( ! $image ) {
 					continue;
 				}
@@ -145,7 +188,6 @@ final class Webino_Dashboard_AI_Writer {
 			$p->set_status( $status );
 		}
 
-		$seo = $on( 'seo' ) ? self::normalize_seo( $data, 'product', $name ) : array();
 		// Prefer auto canonical from new English permalink — clear custom canonical if present in payload empty.
 		if ( $seo && array_key_exists( 'canonical_url', $seo ) && '' === trim( (string) $seo['canonical_url'] ) ) {
 			unset( $seo['canonical_url'] );
@@ -153,11 +195,6 @@ final class Webino_Dashboard_AI_Writer {
 		if ( class_exists( 'Webino_Dashboard_REST', false ) ) {
 			if ( $seo ) {
 				Webino_Dashboard_REST::apply_product_seo( $p, $seo );
-				foreach ( array( 'title' => '_yoast_wpseo_title', 'description' => '_yoast_wpseo_metadesc', 'focus_keyword' => '_yoast_wpseo_focuskw' ) as $key => $meta_key ) {
-					if ( ! empty( $seo[ $key ] ) ) {
-						$p->update_meta_data( $meta_key, sanitize_text_field( (string) $seo[ $key ] ) );
-					}
-				}
 			}
 			$ishop = array();
 			if ( $on( 'english_name' ) && $english ) {

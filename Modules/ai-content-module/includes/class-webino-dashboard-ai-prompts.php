@@ -320,7 +320,7 @@ final class Webino_Dashboard_AI_Prompts {
 		$out  = array(
 			'task'                  => self::entity_instructions( 'product' ),
 			'product'               => $ctx,
-			'min_description_words' => (int) $s['min_product_words'],
+			'min_description_words' => max( 1000, (int) $s['min_product_words'] ),
 			'include_faqs'          => $faqs['enabled'] ? max( 1, $faqs['length'] ) : 0,
 			'attribute_template'    => $ctx['attribute_template'] ?? array(),
 			'related_products'      => $ctx['related'] ?? array(),
@@ -331,7 +331,11 @@ final class Webino_Dashboard_AI_Prompts {
 			'selected_fields_rule'  => 'When selected_fields are provided, return only those fields. For image_seo use only provided attachment IDs and write accurate, concise alt, title, caption and description; do not infer unseen details.',
 			'do_not_generate'       => array( 'video_url', 'video_cover_url', 'initial_stock_quantity', 'prices', 'images' ),
 			'catalog_rules'         => 'Suggest categories and brands by their existing exact names only. Do not guess facts, attributes or a brand from uncertain evidence. Preserve all existing variation attributes. Use verified related product URLs for contextual internal links and supplied gallery URLs for relevant images. Never invent URLs.',
+			'product_seo_rules'      => 'Use the complete original product name naturally in the description, SEO title and meta description, and use the exact focus keyword naturally. Aim for at least 1000 useful words in the main description without inventing specifications or repeating filler. Include an accurate number in the SEO title when the product name or verified facts provide one; never invent a number. Do not include external links in the description: the system adds a suitable verified source separately when available. Never invent URLs, sources or product claims.',
 		);
+		if ( isset( $out['length_rules']['description'] ) ) {
+			$out['length_rules']['description'] = sprintf( 'Write description with at least %d useful words.', $out['min_description_words'] );
+		}
 		if ( ! empty( $ctx['coffee'] ) && Webino_Dashboard_AI_Content_Settings::coffee_enabled() ) {
 			$out['coffee_task']         = self::entity_instructions( 'coffee' );
 			$out['coffee']              = $ctx['coffee'];
